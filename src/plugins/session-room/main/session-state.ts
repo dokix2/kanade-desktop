@@ -18,6 +18,7 @@ export class SessionStateStore {
       isHost: false,
       members: new Map(),
       queue: [],
+      history: [],
       currentItemId: null,
       lastPlayerState: null,
       lastPlayerStateReceivedAt: 0,
@@ -43,6 +44,7 @@ export class SessionStateStore {
   }
 
   addQueueItem(item: QueueItem): void {
+    if (this.state.queue.some((existing) => existing.id === item.id)) return;
     this.state.queue = [...this.state.queue, item].sort((a, b) => a.priorityScore - b.priorityScore);
   }
 
@@ -62,19 +64,34 @@ export class SessionStateStore {
     // What gets removed is the PREVIOUS current — once we've moved past it,
     // it shouldn't reappear in upcoming.
     const prevId = this.state.currentItemId;
+    const previous = prevId ? this.state.queue.find((item) => item.id === prevId) : null;
     this.state.currentItemId = itemId;
     if (prevId && prevId !== itemId) {
+      if (previous) this.state.history = [...this.state.history, previous];
       this.state.queue = this.state.queue.filter((i) => i.id !== prevId);
     }
   }
 
-  setSnapshot(args: { queue: QueueItem[]; currentItemId: ItemId | null }): void {
+  restorePreviousItem(): QueueItem | null {
+    const previous = this.state.history.at(-1) ?? null;
+    if (!previous) return null;
+    this.state.history = this.state.history.slice(0, -1);
+    if (!this.state.queue.some((item) => item.id === previous.id)) {
+      this.state.queue = [...this.state.queue, previous].sort((a, b) => a.priorityScore - b.priorityScore);
+    }
+    this.state.currentItemId = previous.id;
+    return previous;
+  }
+
+  setSnapshot(args: { queue: QueueItem[]; currentItemId: ItemId | null; history?: QueueItem[] }): void {
     this.state.queue = args.queue.slice().sort((a, b) => a.priorityScore - b.priorityScore);
+    this.state.history = args.history?.slice() ?? [];
     this.state.currentItemId = args.currentItemId;
   }
 
   clearQueue(): void {
     this.state.queue = [];
+    this.state.history = [];
   }
 
   /**

@@ -92,13 +92,9 @@ describe('canApplyQueueOp — guest, all mode', () => {
 });
 
 describe('canBroadcastPlayerState', () => {
-  it('only host can broadcast', () => {
-    expect(canBroadcastPlayerState({ senderIsHost: true, permission: 'playlist' })).toBe(true);
-    expect(canBroadcastPlayerState({ senderIsHost: false, permission: 'playlist' })).toBe(false);
-  });
-
-  it('all mode allows guest broadcast', () => {
-    expect(canBroadcastPlayerState({ senderIsHost: false, permission: 'all' })).toBe(true);
+  it('keeps playback state host-authoritative in every permission mode', () => {
+    expect(canBroadcastPlayerState({ senderIsHost: true })).toBe(true);
+    expect(canBroadcastPlayerState({ senderIsHost: false })).toBe(false);
   });
 });
 

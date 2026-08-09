@@ -1,6 +1,6 @@
 import { createPlugin } from '../../loader/create-plugin.js';
 import { setupBackend, stopBackend } from './backend.js';
-import { setupRenderer } from './renderer.js';
+import { setupPresenceContextRenderer } from './renderer.js';
 
 // Renderer + backend bundle for preload (renderer environment).
 // Main Process must import discordPresenceMain from './main.js' instead —
@@ -13,5 +13,5 @@ export const discordPresence = createPlugin({
     start: (ctx) => setupBackend(ctx),
     stop: () => stopBackend(),
   },
-  renderer: { start: (ctx) => setupRenderer(ctx) },
+  renderer: { start: (ctx) => setupPresenceContextRenderer(ctx) },
 });

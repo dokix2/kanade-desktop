@@ -1,7 +1,7 @@
 {
   "name": "kanade-desktop",
-  "version": "0.3.0",
-  "description": "YouTube desktop client with song relation data",
+  "version": "0.3.1",
+  "description": "YouTube desktop client with song relations, synchronized sessions, and native media controls",
   "author": "Dong Kim <me@dong.kim>",
   "license": "MIT",
   "homepage": "https://github.com/khdkkhdd/kanade-desktop",

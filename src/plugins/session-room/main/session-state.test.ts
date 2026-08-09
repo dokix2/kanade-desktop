@@ -33,6 +33,20 @@ describe('SessionStateStore', () => {
     expect(s.get().queue.map((i) => i.id)).toEqual(['b', 'a']);
   });
 
+  it('ignores a duplicated queue item delivered by realtime retry', () => {
+    s.initRoom({ code: 'x', myMemberKey: 'me', isHost: true });
+    const item = {
+      id: 'same-id', videoId: 'v1', videoTitle: 't', channelName: 'c',
+      videoDuration: 200, addedBy: { memberKey: 'me', displayName: 'me' },
+      addedAt: 0, priorityScore: 100,
+    };
+
+    s.addQueueItem(item);
+    s.addQueueItem(item);
+
+    expect(s.get().queue).toEqual([item]);
+  });
+
   it('removeQueueItem removes by id', () => {
     s.initRoom({ code: 'x', myMemberKey: 'me', isHost: true });
     s.addQueueItem({ id: 'a', videoId: '', videoTitle: '', channelName: '', videoDuration: 0, addedBy: { memberKey: 'me', displayName: 'me' }, addedAt: 0, priorityScore: 0 });
@@ -68,10 +82,29 @@ describe('SessionStateStore', () => {
     s.setCurrentItem('b');
     expect(s.get().currentItemId).toBe('b');
     expect(s.get().queue.map((i) => i.id)).toEqual(['b', 'c']); // a (prev) removed; b stays
+    expect(s.get().history.map((i) => i.id)).toEqual(['a']);
 
     s.setCurrentItem(null);
     expect(s.get().currentItemId).toBeNull();
     expect(s.get().queue.map((i) => i.id)).toEqual(['c']); // b (prev) removed
+  });
+
+  it('restores the previous item while keeping the former current as upcoming', () => {
+    s.initRoom({ code: 'x', myMemberKey: 'me', isHost: true });
+    const mk = (id: string, score: number) => ({
+      id, videoId: id, videoTitle: id, channelName: '',
+      videoDuration: 0, addedBy: { memberKey: 'me', displayName: 'me' },
+      addedAt: 0, priorityScore: score,
+    });
+    s.addQueueItem(mk('a', 100));
+    s.addQueueItem(mk('b', 200));
+    s.setCurrentItem('a');
+    s.setCurrentItem('b');
+
+    expect(s.restorePreviousItem()?.id).toBe('a');
+    expect(s.get().currentItemId).toBe('a');
+    expect(s.get().queue.map((item) => item.id)).toEqual(['a', 'b']);
+    expect(s.get().history).toEqual([]);
   });
 
   it('setMembers replaces members map and updates isHost', () => {

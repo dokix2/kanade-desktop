@@ -5,11 +5,19 @@ import { TimerManager } from './timer-manager.js';
 import { PresenceController } from './presence-controller.js';
 import type { PlayerStateUpdate, PresenceConfig } from './types.js';
 import type { PlaybackMetadataProvider } from '../../lib/playback/playback-metadata-service.js';
+import type { PlaybackObservation } from '../../lib/playback/playback-observation.js';
+import type { PlaybackCommand } from '../../lib/playback/player-control.js';
+import type { PlaybackCoordinatorPort } from '../../lib/playback/playback-coordinator.js';
 
 let controller: PresenceController | null = null;
 let discord: DiscordService | null = null;
+let disposePlayback: (() => void) | null = null;
 
-export function setupBackend(ctx: BackendContext, metadataProvider?: PlaybackMetadataProvider): void {
+export function setupBackend(
+  ctx: BackendContext,
+  metadataProvider?: PlaybackMetadataProvider,
+  playbackCoordinator?: PlaybackCoordinatorPort<PlaybackObservation, PlaybackCommand>,
+): void {
   const getApiBase = (): string => store.get('kanade').apiBase;
   const timerManager = new TimerManager();
 
@@ -25,14 +33,21 @@ export function setupBackend(ctx: BackendContext, metadataProvider?: PlaybackMet
 
   if (initialConfig.enabled) discord.connect();
 
-  ctx.ipc.on('update-player-state', (...args: unknown[]) => {
-    const snapshot = args[0] as PlayerStateUpdate;
-    void controller?.onPlayerStateUpdate(snapshot);
-  });
+  if (playbackCoordinator) {
+    disposePlayback = playbackCoordinator.subscribe(({ state }) => {
+      if (state) void controller?.onPlayerStateUpdate(toDiscordPlayerState(state));
+      else controller?.onClearPlayer();
+    });
+  } else {
+    ctx.ipc.on('update-player-state', (...args: unknown[]) => {
+      const snapshot = args[0] as PlayerStateUpdate;
+      void controller?.onPlayerStateUpdate(snapshot);
+    });
 
-  ctx.ipc.on('clear-player', () => {
-    controller?.onClearPlayer();
-  });
+    ctx.ipc.on('clear-player', () => {
+      controller?.onClearPlayer();
+    });
+  }
 
   // Renderer forwards the cross-plugin `admin-video:data-changed` broadcast
   // here so we can drop the cached resolution and re-fetch fresh DB data.
@@ -64,7 +79,26 @@ export function applyPresenceConfigChange(newPresence: PresenceConfig | undefine
 }
 
 export function stopBackend(): void {
+  disposePlayback?.();
+  disposePlayback = null;
   discord?.disconnect();
   discord = null;
   controller = null;
+}
+
+export function toDiscordPlayerState(state: PlaybackObservation): PlayerStateUpdate {
+  return {
+    videoId: state.videoId,
+    url: state.url,
+    paused: state.paused,
+    currentTime: state.currentTime,
+    duration: state.duration,
+    ended: state.ended,
+    uiLang: state.uiLang,
+    domTitle: state.title,
+    domChannel: state.artist,
+    channelId: state.channelId,
+    channelUrl: state.channelUrl,
+    isLive: state.isLive,
+  };
 }

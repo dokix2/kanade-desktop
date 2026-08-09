@@ -8,10 +8,12 @@ import {
   type MediaControlIntegrations,
 } from './backend.js';
 import type { PlaybackMetadataProvider } from '../../lib/playback/playback-metadata-service.js';
+import type { PlaybackCoordinatorService } from '../../main/playback-coordinator-service.js';
 
 export function createMediaControlApiMain(
   integrations: MediaControlIntegrations,
   metadataProvider?: PlaybackMetadataProvider,
+  playbackCoordinator?: PlaybackCoordinatorService,
 ) {
   return createPlugin({
     name: () => 'media-control-api',
@@ -22,6 +24,7 @@ export function createMediaControlApiMain(
         join(app.getPath('userData'), 'media-control.sock'),
         integrations,
         metadataProvider,
+        playbackCoordinator,
       ),
       stop: () => stopMediaControlBackend(),
     },

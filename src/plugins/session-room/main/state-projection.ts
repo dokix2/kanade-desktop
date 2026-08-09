@@ -8,6 +8,7 @@ export function toIpcState(store: SessionStateStore) {
     isHost: s.isHost,
     members: Array.from(s.members.values()),
     queue: s.queue,
+    history: s.history,
     currentItemId: s.currentItemId,
     permission: s.permission,
     lastPlayerState: s.lastPlayerState,

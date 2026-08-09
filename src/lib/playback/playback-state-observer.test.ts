@@ -210,6 +210,44 @@ describe('PlaybackStateObserver', () => {
     unsubscribe();
   });
 
+  it('publishes leaving the YouTube miniplayer when only the player class changes', async () => {
+    document.body.innerHTML = '<div id="movie_player" class="ytp-player-minimized"><video class="html5-main-video"></video></div>';
+    const player = document.querySelector('#movie_player') as HTMLElement;
+    const video = document.querySelector('video') as HTMLVideoElement;
+    setVideo(video, {
+      paused: true,
+      ended: false,
+      currentTime: 25,
+      duration: 100,
+      loop: false,
+      readyState: 4,
+    });
+    Object.defineProperty(document, 'pictureInPictureElement', {
+      value: null,
+      configurable: true,
+    });
+    window.history.replaceState({}, '', '/watch?v=miniplayer-song');
+    const observer = new PlaybackStateObserver({
+      document,
+      window,
+      mutationObserver: MutationObserver,
+      now: () => 1_000,
+      title: () => 'Miniplayer Song',
+      artist: () => 'Miniplayer Artist',
+      playerVideoId: () => 'miniplayer-song',
+      isLive: () => false,
+    });
+    const snapshots: Array<PlaybackSnapshot | null> = [];
+    const unsubscribe = observer.subscribe((state) => snapshots.push(state));
+
+    expect(snapshots.at(-1)?.youtubeMiniplayer).toBe(true);
+
+    player.classList.remove('ytp-player-minimized');
+
+    await vi.waitFor(() => expect(snapshots.at(-1)?.youtubeMiniplayer).toBe(false));
+    unsubscribe();
+  });
+
   it('clears stale playback after leaving a watch page without a miniplayer', async () => {
     document.body.innerHTML = '<div id="movie_player"><video class="html5-main-video"></video></div>';
     const video = document.querySelector('video') as HTMLVideoElement;

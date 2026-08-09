@@ -1,4 +1,6 @@
 // src/plugins/session-room/shared/types.ts
+import type { PlaybackCommand } from '../../../lib/playback/player-control.js';
+
 export type RoomCode = string;
 export type MemberKey = string;
 export type ItemId = string;
@@ -26,6 +28,8 @@ export type PlayerState = {
   position: number;
   isPlaying: boolean;
   isAd: boolean;
+  loopEnabled?: boolean;
+  playbackRate?: number;
   ts: number;
 };
 
@@ -43,7 +47,7 @@ export type QueueOp =
   | { op: 'remove'; itemId: ItemId }
   | { op: 'reorder'; itemId: ItemId; toIndex: number }
   | { op: 'set-current'; itemId: ItemId | null }
-  | { op: 'set-snapshot'; queue: QueueItem[]; currentItemId: ItemId | null }
+  | { op: 'set-snapshot'; queue: QueueItem[]; currentItemId: ItemId | null; history?: QueueItem[] }
   | { op: 'clear' };
 
 export type SessionEvent =
@@ -51,7 +55,16 @@ export type SessionEvent =
   | { type: 'QUEUE_OP'; payload: QueueOp; senderMemberKey: MemberKey }
   | { type: 'CHAT'; payload: ChatMessage }
   | { type: 'PERMISSION_CHANGE'; payload: { mode: PermissionMode }; senderMemberKey: MemberKey }
-  | { type: 'DRIFT_CHECK'; payload: { videoId: string; position: number; ts: number } };
+  | { type: 'DRIFT_CHECK'; payload: { videoId: string; position: number; ts: number } }
+  | {
+      type: 'PLAYBACK_COMMAND_REQUEST';
+      payload: { requestId: string; command: PlaybackCommand };
+      senderMemberKey: MemberKey;
+    }
+  | {
+      type: 'PLAYBACK_COMMAND_RESULT';
+      payload: { requestId: string; targetMemberKey: MemberKey; ok: boolean; error?: string };
+    };
 
 export type PresenceMeta = {
   memberKey: MemberKey;
@@ -66,6 +79,7 @@ export type SessionState = {
   isHost: boolean;
   members: Map<MemberKey, Member>;
   queue: QueueItem[];
+  history: QueueItem[];
   currentItemId: ItemId | null;
   lastPlayerState: PlayerState | null;
   lastPlayerStateReceivedAt: number;

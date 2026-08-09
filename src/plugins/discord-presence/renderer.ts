@@ -41,6 +41,23 @@ export function setupRenderer(ctx: RendererContext): () => void {
   };
 }
 
+/** Canonical-playback mode only forwards metadata context invalidations. */
+export function setupPresenceContextRenderer(ctx: RendererContext): () => void {
+  const onLocaleChanged = (): void => ctx.ipc.send('invalidate-all-presence');
+  const onAdminVideoChanged = (
+    _event: Electron.IpcRendererEvent,
+    payload: { videoId?: string },
+  ): void => {
+    if (payload?.videoId) ctx.ipc.send('invalidate-presence', payload);
+  };
+  ipcRenderer.on(APP_EVENTS.localeChanged, onLocaleChanged);
+  ipcRenderer.on(APP_EVENTS.adminVideoDataChanged, onAdminVideoChanged);
+  return () => {
+    ipcRenderer.removeListener(APP_EVENTS.localeChanged, onLocaleChanged);
+    ipcRenderer.removeListener(APP_EVENTS.adminVideoDataChanged, onAdminVideoChanged);
+  };
+}
+
 export function toDiscordPlayerState(snapshot: PlaybackSnapshot): PlayerStateUpdate {
   const channelId = resolvePlaybackChannelUc(snapshot.videoId);
   return {

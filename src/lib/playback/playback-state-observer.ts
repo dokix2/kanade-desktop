@@ -110,6 +110,7 @@ export class PlaybackStateObserver {
   constructor(private readonly environment: ObserverEnvironment = defaultEnvironment()) {}
 
   get current(): PlaybackSnapshot | null { return this.currentSnapshot; }
+  get activeVideo(): HTMLVideoElement | null { return this.video; }
 
   subscribe(listener: PlaybackListener): () => void {
     this.listeners.add(listener);
@@ -211,6 +212,14 @@ export class PlaybackStateObserver {
     video.addEventListener('leavepictureinpicture', this.queueReselect);
     const loopObserver = new this.environment.mutationObserver(this.emitImmediate);
     loopObserver.observe(video, { attributes: true, attributeFilter: ['loop'] });
+    const youtubePlayer = video.closest?.('#movie_player');
+    if (youtubePlayer) {
+      // YouTube can enter/leave its miniplayer by toggling this class without
+      // moving the video node or emitting a media event. Watching the player
+      // itself keeps presentation state current without observing every class
+      // mutation across the whole page.
+      loopObserver.observe(youtubePlayer, { attributes: true, attributeFilter: ['class'] });
+    }
     this.loopObserver = loopObserver;
     this.cleanupVideo = () => {
       for (const event of immediateEvents) video.removeEventListener(event, this.emitImmediate);

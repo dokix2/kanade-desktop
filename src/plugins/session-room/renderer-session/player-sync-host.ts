@@ -1,7 +1,7 @@
 // src/plugins/session-room/renderer-session/player-sync-host.ts
 import type { RendererContext } from '../../../types/plugins.js';
 import { getPageVideoId } from '../../../lib/youtube-dom/video-id.js';
-import { waitForElement } from '../../../lib/youtube-dom/wait-for-element.js';
+import { getPlaybackStateObserver } from '../../../lib/playback/playback-state-observer.js';
 import { observeAdState } from './ad-detector.js';
 import { DRIFT_CHECK_INTERVAL_MS } from '../shared/constants.js';
 
@@ -10,6 +10,7 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
   let driftInterval: number | null = null;
   let lastBroadcast = 0;
   const lifecycle = new AbortController();
+  const observer = getPlaybackStateObserver();
 
   const stopAd = observeAdState((v) => {
     isAd = v;
@@ -19,7 +20,7 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
   const broadcast = () => {
     if (!isHost()) return;
     if (!videoEl) return;
-    const videoId = getPageVideoId();
+    const videoId = observer.current?.videoId ?? getPageVideoId();
     if (!videoId) return;
     const isPlaying = !videoEl.paused && !videoEl.ended;
     const position = videoEl.currentTime;
@@ -28,6 +29,8 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
       position,
       isPlaying,
       isAd,
+      loopEnabled: observer.current?.loopEnabled ?? videoEl.loop,
+      playbackRate: observer.current?.playbackRate ?? videoEl.playbackRate,
       ts: Date.now(),
     });
     lastBroadcast = Date.now();
@@ -49,15 +52,11 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
   let videoEl: HTMLVideoElement | null = null;
   let cleanupVideo: (() => void) | null = null;
 
-  const rebindVideo = async () => {
-    const el = await waitForElement('video', {
-      timeoutMs: 5_000,
-      signal: lifecycle.signal,
-    });
-    if (lifecycle.signal.aborted) return;
+  const rebindVideo = () => {
+    const el = observer.activeVideo;
     if (!el || el === videoEl) return;
     cleanupVideo?.();
-    videoEl = el as HTMLVideoElement;
+    videoEl = el;
     const evs: Array<keyof HTMLMediaElementEventMap> = ['play', 'playing', 'pause', 'seeked', 'ended'];
     for (const ev of evs) videoEl.addEventListener(ev, onPlayerEvent);
     videoEl.addEventListener('ended', onTrackEnded);
@@ -67,17 +66,32 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
     };
   };
 
-  const onNavigate = () => { void rebindVideo(); onPlayerEvent(); };
-  const onLoad = () => { void rebindVideo(); };
+  let lastSharedSignature = '';
+  const unsubscribeObserver = observer.subscribe((snapshot) => {
+    rebindVideo();
+    if (!snapshot || !isHost()) return;
+    const signature = JSON.stringify([
+      snapshot.videoId,
+      snapshot.playing,
+      snapshot.ended,
+      snapshot.loopEnabled,
+      snapshot.playbackRate,
+    ]);
+    if (signature === lastSharedSignature) return;
+    lastSharedSignature = signature;
+    onPlayerEvent();
+  });
+  const onNavigate = () => { rebindVideo(); onPlayerEvent(); };
+  const onLoad = () => { rebindVideo(); };
   document.addEventListener('yt-navigate-finish', onNavigate);
   window.addEventListener('load', onLoad);
-  void rebindVideo();
+  rebindVideo();
 
   // 30s drift heartbeat
   driftInterval = window.setInterval(() => {
     if (!isHost()) return;
     if (!videoEl) return;
-    const videoId = getPageVideoId();
+    const videoId = observer.current?.videoId ?? getPageVideoId();
     if (!videoId) return;
     ctx.ipc.send('player.driftCheck', {
       videoId,
@@ -88,6 +102,7 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
 
   return () => {
     lifecycle.abort();
+    unsubscribeObserver();
     stopAd();
     cleanupVideo?.();
     document.removeEventListener('yt-navigate-finish', onNavigate);

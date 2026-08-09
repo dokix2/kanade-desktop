@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createConnection } from 'node:net';
+import { createConnection, type Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MEDIA_CONTROL_PROTOCOL_VERSION, type MediaControlState } from './protocol.js';
@@ -71,6 +71,31 @@ describe('MediaControlServer', () => {
     const server = new MediaControlServer({ socketPath, getState: state, onCommand: vi.fn() });
     await expect(server.start()).rejects.toThrow(/Refusing to replace non-socket/);
     expect(await readFile(socketPath, 'utf8')).toBe('keep');
+  });
+
+  it('treats a client EPIPE as a normal disconnect instead of a server error', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kanade-media-control-'));
+    cleanupPaths.push(dir);
+    const socketPath = join(dir, 'media-control.sock');
+    const onError = vi.fn();
+    const server = new MediaControlServer({
+      socketPath,
+      getState: state,
+      onCommand: vi.fn(),
+      onError,
+    });
+    await server.start();
+    const client = createConnection(socketPath);
+    const lines = lineReader(client);
+    await lines.next();
+    const accepted = [...(server as unknown as { clients: Set<Socket> }).clients][0]!;
+
+    accepted.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+
+    expect(server.connectedClients).toBe(0);
+    expect(onError).not.toHaveBeenCalled();
+    client.destroy();
+    await server.stop();
   });
 });
 

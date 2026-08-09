@@ -14,11 +14,19 @@ import { HandoffManager } from './handoff-manager.js';
 import type { RealtimeStatus } from './realtime-client.js';
 import { isYouTubeHost } from '../shared/is-youtube-host.js';
 import { unwrapYouTubeRedirect } from '../shared/youtube-redirect.js';
-import { t } from '../../../i18n/index.js';
+import { getLocale, t } from '../../../i18n/index.js';
 import type { PluginCleanup } from '../../../types/plugins.js';
+import type { PlaybackCoordinatorService } from '../../../main/playback-coordinator-service.js';
+import { SessionPlaybackCommandBroker } from './playback-command-broker.js';
+import { SessionPlaybackNavigator } from './playback-navigator.js';
+import type { PlaybackMetadataProvider } from '../../../lib/playback/playback-metadata-service.js';
+import { resolveQueueMetadata } from './queue-metadata.js';
 
 export interface SessionRoomOptions {
   onSessionActiveChange?: (active: boolean) => void;
+  onSessionWindowCreated?: (window: BrowserWindow, roomCode: string) => void;
+  playbackCoordinator?: PlaybackCoordinatorService;
+  playbackMetadata?: PlaybackMetadataProvider;
 }
 
 export async function setupSessionRoomMain(
@@ -121,6 +129,7 @@ export async function setupSessionRoomMain(
 
   const openSessionWindow = (opts: { roomCode: string; initialUrl: string }) => {
     sessionWinApi = createSessionWindow(opts, routeToBrowse);
+    options?.onSessionWindowCreated?.(sessionWinApi.window, opts.roomCode);
     sessionWinApi.window.on('closed', () => {
       sessionWinApi = null;
       if (realtime.isConnected()) {
@@ -136,7 +145,52 @@ export async function setupSessionRoomMain(
 
   const controller = new RoomController({ store, realtime, openSessionWindow, closeSessionWindow });
   const queueMgr = new QueueManager({ store, broadcast: realtime.broadcast.bind(realtime), pushState: broadcastState });
-  setupIpc({ ctx, controller, store, queue: queueMgr, realtime, pushState: broadcastState, broadcastHostLoad });
+  const playbackNavigator = options?.playbackCoordinator
+    ? new SessionPlaybackNavigator({
+        store,
+        setCurrentLocal: (itemId) => queueMgr.setCurrentLocal(itemId),
+        previousLocal: () => queueMgr.previousLocal(),
+        loadVideo: broadcastHostLoad,
+        executePlayer: (command) => options.playbackCoordinator!.executeAuthoritative(command),
+        getPosition: () => options.playbackCoordinator!.current.state?.currentTime ?? 0,
+      })
+    : null;
+  const commandBroker = options?.playbackCoordinator
+    ? new SessionPlaybackCommandBroker({
+        store,
+        broadcast: realtime.broadcast.bind(realtime),
+        executeAuthoritative: (command) => playbackNavigator!.execute(command),
+      })
+    : null;
+  const disposeCommandGate = options?.playbackCoordinator?.setCommandGate(
+    (command) => commandBroker!.gate(command),
+  );
+  setupIpc({
+    ctx,
+    controller,
+    store,
+    queue: queueMgr,
+    realtime,
+    pushState: broadcastState,
+    broadcastHostLoad,
+    executePlaybackCommand: options?.playbackCoordinator
+      ? (command) => options.playbackCoordinator!.execute(command)
+      : undefined,
+    advancePlayback: playbackNavigator ? () => playbackNavigator.next() : undefined,
+    resolveQueueMetadata: options?.playbackMetadata
+      ? async (input) => {
+          try {
+            return await resolveQueueMetadata(options.playbackMetadata!, {
+              ...input,
+              uiLang: getLocale(),
+            });
+          } catch (error) {
+            console.warn('[session-room] shared queue metadata resolution failed', error);
+            return input;
+          }
+        }
+      : undefined,
+  });
 
   // Renderer click-interceptor (Task 5.1) sends this when the user clicks a
   // YouTube link inside the session window. Route it to the browse window.
@@ -270,6 +324,10 @@ export async function setupSessionRoomMain(
         case 'DRIFT_CHECK':
           // No store update — guest renderers process directly via 'event' channel.
           break;
+        case 'PLAYBACK_COMMAND_REQUEST':
+        case 'PLAYBACK_COMMAND_RESULT':
+          await commandBroker?.handleEvent(event);
+          break;
         case 'CHAT':
           // No self-dedup: Supabase broadcast.self defaults to false (see realtime-client.ts
           // channel config), so this branch only fires for messages from OTHER members.
@@ -315,6 +373,8 @@ export async function setupSessionRoomMain(
     stopStatus();
     stopEvents();
     stopPresence();
+    disposeCommandGate?.();
+    commandBroker?.dispose();
     handoff.reset();
     options?.onSessionActiveChange?.(false);
     await controller.leaveSession().catch((error) => {

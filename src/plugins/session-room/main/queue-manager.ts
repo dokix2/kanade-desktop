@@ -89,6 +89,25 @@ export class QueueManager {
     });
   }
 
+  async previousLocal(): Promise<QueueItem | null> {
+    const s = this.deps.store.get();
+    const previous = this.deps.store.restorePreviousItem();
+    if (!previous) return null;
+    this.deps.pushState();
+    const next = this.deps.store.get();
+    await this.deps.broadcast({
+      type: 'QUEUE_OP',
+      payload: {
+        op: 'set-snapshot',
+        queue: [...next.queue],
+        currentItemId: next.currentItemId,
+        history: [...next.history],
+      },
+      senderMemberKey: s.myMemberKey,
+    });
+    return previous;
+  }
+
   async clearLocal(): Promise<void> {
     const s = this.deps.store.get();
     this.deps.store.clearQueue();
@@ -104,7 +123,12 @@ export class QueueManager {
     const s = this.deps.store.get();
     await this.deps.broadcast({
       type: 'QUEUE_OP',
-      payload: { op: 'set-snapshot', queue: [...s.queue], currentItemId: s.currentItemId },
+      payload: {
+        op: 'set-snapshot',
+        queue: [...s.queue],
+        currentItemId: s.currentItemId,
+        history: [...s.history],
+      },
       senderMemberKey: s.myMemberKey,
     });
   }
@@ -131,7 +155,11 @@ export class QueueManager {
     } else if (op.op === 'set-current') {
       this.deps.store.setCurrentItem(op.itemId);
     } else if (op.op === 'set-snapshot') {
-      this.deps.store.setSnapshot({ queue: op.queue, currentItemId: op.currentItemId });
+      this.deps.store.setSnapshot({
+        queue: op.queue,
+        currentItemId: op.currentItemId,
+        history: op.history,
+      });
     } else if (op.op === 'clear') {
       this.deps.store.clearQueue();
     }

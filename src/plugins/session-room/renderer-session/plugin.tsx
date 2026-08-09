@@ -14,6 +14,9 @@ import { detectYouTubeTheme, subscribeYouTubeTheme } from '../shared/theme-detec
 import { t } from '../../../i18n/index.js';
 import { createCleanupStack, type Cleanup } from '../../../lib/lifecycle/cleanup-stack.js';
 import { SESSION_RENDERER_STYLES } from './styles.js';
+import { setupGuestInteractionGuard } from './guest-interaction-guard.js';
+import { getPlaybackStateObserver } from '../../../lib/playback/playback-state-observer.js';
+import type { PlaybackCommandResult } from '../../../lib/playback/playback-coordinator.js';
 
 
 export async function setupSessionRenderer(ctx: RendererContext): Promise<Cleanup | void> {
@@ -93,6 +96,18 @@ export async function setupSessionRenderer(ctx: RendererContext): Promise<Cleanu
       (url) => ctx.ipc.send('routeToBrowse', { url }),
       () => state().lastPlayerState?.videoId ?? null,
     ));
+    const playbackObserver = getPlaybackStateObserver();
+    resources.add(setupGuestInteractionGuard({
+      isGuest: () => !state().isHost,
+      isSession: () => true,
+      permission: () => state().permission,
+      getDuration: () => playbackObserver.current?.duration ?? 0,
+      execute: async (command) => {
+        const result = await ctx.ipc.invoke('player.command', { command }) as PlaybackCommandResult;
+        return result.ok;
+      },
+      onRejected: () => showToast(t('session.toastPlaybackHostOnly'), 'warn'),
+    }));
 
     const [iAmInAd, setIAmInAd] = createSignal(false);
     resources.add(observeAdState(setIAmInAd));

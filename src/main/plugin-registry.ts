@@ -10,12 +10,14 @@ import type { PlaybackMetadataProvider } from '../lib/playback/playback-metadata
 import { createSystemMediaSessionMain } from '../plugins/system-media-session/main.js';
 import { createNativePictureInPictureMain } from '../plugins/native-picture-in-picture/main.js';
 import type { ElectronNativePictureInPictureService } from './native-picture-in-picture-service.js';
+import type { PlaybackCoordinatorService } from './playback-coordinator-service.js';
 
 export interface MainPluginRegistryOptions {
   onSessionActiveChange: (active: boolean) => void;
   mediaIntegrations: MediaControlIntegrations;
   playbackMetadata: PlaybackMetadataProvider;
   nativePictureInPicture: ElectronNativePictureInPictureService;
+  playbackCoordinator: PlaybackCoordinatorService;
 }
 
 export function createMainPluginRegistry(options: MainPluginRegistryOptions): Record<string, PluginDef> {
@@ -23,12 +25,28 @@ export function createMainPluginRegistry(options: MainPluginRegistryOptions): Re
     'relation-overlay': relationOverlayMain,
     'admin-video': adminVideoMain,
     'admin-channel': adminChannelMain,
-    'discord-presence': createDiscordPresenceMain(options.playbackMetadata),
+    'discord-presence': createDiscordPresenceMain(
+      options.playbackMetadata,
+      options.playbackCoordinator,
+    ),
     'session-room': createSessionRoomMain({
       onSessionActiveChange: options.onSessionActiveChange,
+      onSessionWindowCreated: (window, roomCode) => {
+        options.playbackCoordinator.registerWindow(window, { role: 'session', roomCode });
+        options.playbackCoordinator.activateWindow(window.webContents.id);
+      },
+      playbackCoordinator: options.playbackCoordinator,
+      playbackMetadata: options.playbackMetadata,
     }),
-    'media-control-api': createMediaControlApiMain(options.mediaIntegrations, options.playbackMetadata),
+    'media-control-api': createMediaControlApiMain(
+      options.mediaIntegrations,
+      options.playbackMetadata,
+      options.playbackCoordinator,
+    ),
     'system-media-session': createSystemMediaSessionMain(options.playbackMetadata),
-    'native-picture-in-picture': createNativePictureInPictureMain(options.nativePictureInPicture),
+    'native-picture-in-picture': createNativePictureInPictureMain(
+      options.nativePictureInPicture,
+      options.playbackCoordinator,
+    ),
   };
 }

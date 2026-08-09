@@ -17,6 +17,7 @@ import { SettingsWindowController } from './main/settings-window.js';
 import { applyPresenceConfigChange } from './plugins/discord-presence/backend.js';
 import { PlaybackMetadataService } from './lib/playback/playback-metadata-service.js';
 import { ElectronNativePictureInPictureService } from './main/native-picture-in-picture-service.js';
+import { PlaybackCoordinatorService } from './main/playback-coordinator-service.js';
 
 // electron-vite's generated __dirname shim is disabled by bundled Supabase
 // source comments, so keep the entry-point path explicit.
@@ -24,8 +25,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterSettingsIpc: (() => void) | undefined;
+const playbackCoordinator = new PlaybackCoordinatorService(ipcMain);
 
-const nativePictureInPicture = new ElectronNativePictureInPictureService(() => mainWindow);
+const nativePictureInPicture = new ElectronNativePictureInPictureService(
+  () => playbackCoordinator.ownerWindow as BrowserWindow | null,
+);
 
 const settingsWindow = new SettingsWindowController(
   path.join(__dirname, '../preload/settings-preload.cjs'),
@@ -62,6 +66,7 @@ const plugins = createMainPluginRegistry({
   },
   playbackMetadata,
   nativePictureInPicture,
+  playbackCoordinator,
 });
 
 function openMainWindow(): BrowserWindow {
@@ -73,6 +78,8 @@ function openMainWindow(): BrowserWindow {
     },
   });
   mainWindow = win;
+  playbackCoordinator.registerWindow(win, { role: 'browse' });
+  playbackCoordinator.activateWindow(win.webContents.id);
   return win;
 }
 
@@ -108,4 +115,5 @@ app.on('before-quit', () => {
   unregisterSettingsIpc?.();
   unregisterSettingsIpc = undefined;
   void unloadAllMainPlugins();
+  playbackCoordinator.dispose();
 });

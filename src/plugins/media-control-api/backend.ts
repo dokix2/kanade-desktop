@@ -18,6 +18,11 @@ import type {
   RendererMediaCommandResult,
 } from './types.js';
 import type { NativePictureInPictureState } from '../../lib/playback/native-picture-in-picture.js';
+import type {
+  PlaybackCoordinatorPort,
+} from '../../lib/playback/playback-coordinator.js';
+import type { PlaybackObservation } from '../../lib/playback/playback-observation.js';
+import type { PlaybackCommand } from '../../lib/playback/player-control.js';
 
 const RENDERER_COMMAND_TIMEOUT_MS = 2_000;
 
@@ -44,12 +49,14 @@ export class MediaControlBackend {
   private readonly pendingRendererCommands = new Map<string, PendingRendererCommand>();
   private nextRendererCommandId = 0;
   private disposeCommandResult: (() => void) | undefined;
+  private disposePlayback: (() => void) | undefined;
 
   constructor(
     private readonly ctx: BackendContext,
     socketPath: string,
     private readonly integrations: MediaControlIntegrations,
     private readonly metadataProvider?: PlaybackMetadataProvider,
+    private readonly playbackCoordinator?: PlaybackCoordinatorPort<PlaybackObservation, PlaybackCommand>,
     onError: (error: unknown) => void = (error) => console.error('[media-control-api]', error),
   ) {
     this.server = new MediaControlServer({
@@ -83,13 +90,20 @@ export class MediaControlBackend {
   }
 
   async start(): Promise<void> {
-    this.ctx.ipc.on('player-state', (...args) => {
-      void this.updatePlayback(args[0] as ObservedPlaybackState);
-    });
-    this.ctx.ipc.on('player-unavailable', () => this.clearPlayback());
-    this.disposeCommandResult = this.ctx.ipc.on('command-result', (...args) => {
-      this.handleRendererCommandResult(args[0] as RendererMediaCommandResult);
-    });
+    if (this.playbackCoordinator) {
+      this.disposePlayback = this.playbackCoordinator.subscribe(({ state }) => {
+        if (state) void this.updatePlayback(observedPlaybackState(state));
+        else this.clearPlayback();
+      });
+    } else {
+      this.ctx.ipc.on('player-state', (...args) => {
+        void this.updatePlayback(args[0] as ObservedPlaybackState);
+      });
+      this.ctx.ipc.on('player-unavailable', () => this.clearPlayback());
+      this.disposeCommandResult = this.ctx.ipc.on('command-result', (...args) => {
+        this.handleRendererCommandResult(args[0] as RendererMediaCommandResult);
+      });
+    }
     this.ctx.ipc.on('metadata-invalidated', (...args) => {
       void this.invalidateMetadata(args[0] as { all?: boolean; videoId?: string });
     });
@@ -98,6 +112,8 @@ export class MediaControlBackend {
   }
 
   async stop(): Promise<void> {
+    this.disposePlayback?.();
+    this.disposePlayback = undefined;
     this.disposeCommandResult?.();
     this.disposeCommandResult = undefined;
     for (const commandId of [...this.pendingRendererCommands.keys()]) {
@@ -134,7 +150,13 @@ export class MediaControlBackend {
       this.publish();
       return;
     }
-    await this.sendRendererCommand(rendererCommand(command));
+    const renderer = rendererCommand(command);
+    if (this.playbackCoordinator) {
+      const result = await this.playbackCoordinator.execute(renderer);
+      if (!result.ok) throw new Error(result.error || 'Media command failed.');
+      return;
+    }
+    await this.sendRendererCommand(renderer);
   }
 
   handleRendererCommandResult(result: RendererMediaCommandResult): void {
@@ -213,9 +235,38 @@ export async function setupMediaControlBackend(
   socketPath: string,
   integrations: MediaControlIntegrations,
   metadataProvider?: PlaybackMetadataProvider,
+  playbackCoordinator?: PlaybackCoordinatorPort<PlaybackObservation, PlaybackCommand>,
 ): Promise<void> {
-  activeBackend = new MediaControlBackend(ctx, socketPath, integrations, metadataProvider);
+  activeBackend = new MediaControlBackend(
+    ctx,
+    socketPath,
+    integrations,
+    metadataProvider,
+    playbackCoordinator,
+  );
   await activeBackend.start();
+}
+
+export function observedPlaybackState(state: PlaybackObservation): ObservedPlaybackState {
+  return {
+    videoId: state.videoId,
+    url: state.url,
+    title: state.title,
+    artist: state.artist,
+    channelId: state.channelId,
+    channelUrl: state.channelUrl,
+    uiLang: state.uiLang,
+    playing: state.playing,
+    paused: state.paused,
+    ended: state.ended,
+    positionSeconds: state.currentTime,
+    durationSeconds: Number.isFinite(state.duration) && state.duration > 0 ? state.duration : null,
+    isLive: state.isLive,
+    loopEnabled: state.loopEnabled,
+    canPrevious: state.canPrevious,
+    canNext: state.canNext,
+    observedAt: state.observedAt,
+  };
 }
 
 export async function stopMediaControlBackend(): Promise<void> {

@@ -8,6 +8,10 @@ import type { RealtimeClient } from './realtime-client.js';
 import type { PermissionMode, PlayerState } from '../shared/types.js';
 import { getSessionDisplayName } from '../../../config/store.js';
 import { toIpcState } from './state-projection.js';
+import { isPlaybackCommand, type PlaybackCommand } from '../../../lib/playback/player-control.js';
+import type { PlaybackCommandResult } from '../../../lib/playback/playback-coordinator.js';
+import { canApplyQueueOp } from '../shared/permissions.js';
+import type { QueueOp } from '../shared/types.js';
 
 export interface IpcDeps {
   ctx: BackendContext;
@@ -17,6 +21,19 @@ export interface IpcDeps {
   realtime: RealtimeClient;
   pushState: () => void;
   broadcastHostLoad: (args: { videoId: string }) => void;
+  executePlaybackCommand?: (command: PlaybackCommand) => Promise<PlaybackCommandResult>;
+  advancePlayback?: () => Promise<PlaybackCommandResult>;
+  resolveQueueMetadata?: (input: {
+    videoId: string;
+    videoTitle: string;
+    channelName: string;
+    videoDuration: number;
+  }) => Promise<{
+    videoId: string;
+    videoTitle: string;
+    channelName: string;
+    videoDuration: number;
+  }>;
 }
 
 export function setupIpc(deps: IpcDeps): void {
@@ -50,8 +67,15 @@ export function setupIpc(deps: IpcDeps): void {
     return toIpcState(store);
   });
 
+  ctx.ipc.handle('player.command', async (args) => {
+    const command = (args as { command?: unknown })?.command;
+    if (!isPlaybackCommand(command)) return { ok: false, error: 'INVALID_PLAYBACK_COMMAND' };
+    if (!deps.executePlaybackCommand) return { ok: false, error: 'PLAYBACK_COORDINATOR_UNAVAILABLE' };
+    return deps.executePlaybackCommand(command);
+  });
+
   ctx.ipc.handle('queue.add', async (args) => {
-    const a = args as { videoId: string; videoTitle: string; channelName: string; videoDuration: number };
+    let a = args as { videoId: string; videoTitle: string; channelName: string; videoDuration: number };
     // Permission check: non-host can't add when permission is host-only.
     // Without this, the renderer would optimistically add to local queue and
     // broadcast — peers would silently drop via canApplyQueueOp, leaving the
@@ -60,15 +84,19 @@ export function setupIpc(deps: IpcDeps): void {
     if (!s.isHost && s.permission === 'host-only') {
       throw new Error('permission-denied:host-only');
     }
+    if (deps.resolveQueueMetadata) a = await deps.resolveQueueMetadata(a);
     return deps.queue.addLocal(a);
   });
 
   ctx.ipc.handle('queue.remove', async (args) => {
-    return deps.queue.removeLocal((args as { itemId: string }).itemId);
+    const itemId = (args as { itemId: string }).itemId;
+    assertLocalQueueOpAllowed(deps, { op: 'remove', itemId });
+    return deps.queue.removeLocal(itemId);
   });
 
   ctx.ipc.handle('queue.reorder', async (args) => {
     const a = args as { itemId: string; toIndex: number };
+    assertLocalQueueOpAllowed(deps, { op: 'reorder', itemId: a.itemId, toIndex: a.toIndex });
     return deps.queue.reorderLocal(a.itemId, a.toIndex);
   });
 
@@ -78,6 +106,7 @@ export function setupIpc(deps: IpcDeps): void {
     // item out of the queue, so a post-call lookup would miss it.
     const sBefore = deps.store.get();
     const item = itemId ? sBefore.queue.find((i) => i.id === itemId) : null;
+    assertLocalQueueOpAllowed(deps, { op: 'set-current', itemId });
     await deps.queue.setCurrentLocal(itemId);
     // Host: drive the host's session window to actually load the new video,
     // mirroring track-end behavior. Without this the host's player stays on
@@ -87,7 +116,10 @@ export function setupIpc(deps: IpcDeps): void {
     }
   });
 
-  ctx.ipc.handle('queue.clear', async () => deps.queue.clearLocal());
+  ctx.ipc.handle('queue.clear', async () => {
+    assertLocalQueueOpAllowed(deps, { op: 'clear' });
+    return deps.queue.clearLocal();
+  });
 
   ctx.ipc.handle('permission.set', async (args) => {
     const a = args as { mode: PermissionMode };
@@ -143,6 +175,13 @@ export function setupIpc(deps: IpcDeps): void {
   ctx.ipc.on('player.trackEnded', () => {
     const s = deps.store.get();
     if (!s.isHost) return;
+    if (deps.advancePlayback) {
+      void deps.advancePlayback().then((result) => {
+        if (result.ok) return;
+        broadcastEndedWithoutNext(deps, s.lastPlayerState);
+      });
+      return;
+    }
     // Skip the just-played item — it still lives in queue so the panel can
     // render its "지금 재생" card. setCurrentLocal will remove it once we move
     // on (via setCurrentItem's prev-id filter).
@@ -162,4 +201,24 @@ export function setupIpc(deps: IpcDeps): void {
       console.warn('[session-room] track-end setCurrent failed', e));
     deps.broadcastHostLoad({ videoId: next.videoId });
   });
+}
+
+function assertLocalQueueOpAllowed(deps: IpcDeps, op: QueueOp): void {
+  const state = deps.store.get();
+  const allowed = canApplyQueueOp({
+    op,
+    senderMemberKey: state.myMemberKey,
+    queue: state.queue,
+    senderIsHost: state.isHost,
+    permission: state.permission,
+  });
+  if (!allowed) throw new Error('permission-denied:queue-operation');
+}
+
+function broadcastEndedWithoutNext(deps: IpcDeps, state: PlayerState | null): void {
+  if (!state) return;
+  void deps.realtime.broadcast({
+    type: 'PLAYER_STATE',
+    payload: { ...state, isPlaying: false, position: state.position, isAd: false, ts: Date.now() },
+  }).catch((e) => console.warn('[session-room] track-end empty-queue broadcast failed', e));
 }

@@ -53,7 +53,7 @@ describe('media player control', () => {
     expect(fastSeek).toHaveBeenCalledWith(42);
   });
 
-  it('sets loop and invokes available YouTube navigation', async () => {
+  it('sets shared playback properties and invokes available YouTube navigation', async () => {
     const video = fakeVideo({ paused: false });
     const previousVideo = vi.fn();
     const nextVideo = vi.fn();
@@ -65,6 +65,8 @@ describe('media player control', () => {
 
     await applyMediaCommand({ command: 'set-loop', enabled: true }, doc);
     expect(video.loop).toBe(true);
+    await applyMediaCommand({ command: 'set-playback-rate', playbackRate: 1.5 }, doc);
+    expect(video.playbackRate).toBe(1.5);
     await expect(applyMediaCommand({ command: 'previous' }, doc)).resolves.toBe(true);
     await expect(applyMediaCommand({ command: 'next' }, doc)).resolves.toBe(true);
     expect(previousVideo).toHaveBeenCalledOnce();

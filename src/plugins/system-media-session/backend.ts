@@ -17,12 +17,25 @@ export class SystemMediaSessionBackend {
   ) {}
 
   start(): void {
+    const resolveListener = (reply: (response: SystemMetadataResponse) => void, request: SystemMetadataRequest) => {
+      void this.resolve(request, reply).catch((error) => {
+        console.warn('[system-media-session] metadata resolution failed', error);
+      });
+    };
     this.disposers.push(
-      this.ctx.ipc.on('resolve-metadata', (...args) => {
-        void this.resolve(args[0] as SystemMetadataRequest).catch((error) => {
-          console.warn('[system-media-session] metadata resolution failed', error);
-        });
-      }),
+      this.ctx.ipc.onFromRenderer
+        ? this.ctx.ipc.onFromRenderer('resolve-metadata', (source, ...args) => {
+            resolveListener(
+              (response) => source.send('metadata-resolved', response),
+              args[0] as SystemMetadataRequest,
+            );
+          })
+        : this.ctx.ipc.on('resolve-metadata', (...args) => {
+            resolveListener(
+              (response) => this.ctx.ipc.send('metadata-resolved', response),
+              args[0] as SystemMetadataRequest,
+            );
+          }),
       this.ctx.ipc.on('metadata-invalidated', (...args) => {
         this.invalidate(args[0] as MetadataInvalidation);
       }),
@@ -34,7 +47,12 @@ export class SystemMediaSessionBackend {
     for (const dispose of this.disposers.splice(0).reverse()) dispose();
   }
 
-  async resolve(request: SystemMetadataRequest): Promise<void> {
+  async resolve(
+    request: SystemMetadataRequest,
+    reply: (response: SystemMetadataResponse) => void = (response) => {
+      this.ctx.ipc.send('metadata-resolved', response);
+    },
+  ): Promise<void> {
     const sequence = ++this.latestRequest;
     const metadata = await this.metadataProvider.resolve(request.input);
     if (sequence !== this.latestRequest) return;
@@ -44,7 +62,7 @@ export class SystemMediaSessionBackend {
       uiLang: request.input.uiLang,
       metadata,
     };
-    this.ctx.ipc.send('metadata-resolved', response);
+    reply(response);
   }
 
   invalidate(request: MetadataInvalidation): void {

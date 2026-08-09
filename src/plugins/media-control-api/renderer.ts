@@ -66,6 +66,26 @@ export function setupMediaControlRenderer(ctx: RendererContext): () => void {
   };
 }
 
+/** Canonical-playback mode only forwards non-playback context invalidations. */
+export function setupMediaControlContextRenderer(ctx: RendererContext): () => void {
+  const onLocaleChanged = (): void => ctx.ipc.send('metadata-invalidated', { all: true });
+  const onAdminVideoChanged = (
+    _event: Electron.IpcRendererEvent,
+    payload: { videoId?: string },
+  ): void => {
+    if (payload?.videoId) ctx.ipc.send('metadata-invalidated', { videoId: payload.videoId });
+  };
+  const onSettingsChanged = (): void => ctx.ipc.send('integration-refresh');
+  ipcRenderer.on(APP_EVENTS.localeChanged, onLocaleChanged);
+  ipcRenderer.on(APP_EVENTS.adminVideoDataChanged, onAdminVideoChanged);
+  ipcRenderer.on(APP_EVENTS.settingsChanged, onSettingsChanged);
+  return () => {
+    ipcRenderer.removeListener(APP_EVENTS.localeChanged, onLocaleChanged);
+    ipcRenderer.removeListener(APP_EVENTS.adminVideoDataChanged, onAdminVideoChanged);
+    ipcRenderer.removeListener(APP_EVENTS.settingsChanged, onSettingsChanged);
+  };
+}
+
 export async function executeRendererMediaCommand(
   envelope: RendererMediaCommandEnvelope,
   apply: (command: RendererMediaCommand) => Promise<boolean> = applyMediaCommand,

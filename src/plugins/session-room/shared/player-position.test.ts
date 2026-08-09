@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { expectedHostPosition, computeDrift } from './player-position.js';
+import { needsGuestPlaybackCorrection } from '../renderer-session/player-sync-guest.js';
 
 describe('expectedHostPosition', () => {
   it('returns 0 when no last state', () => {
@@ -28,5 +29,23 @@ describe('computeDrift', () => {
 
   it('negative drift means I am behind', () => {
     expect(computeDrift({ videoId: 'v', position: 10, ts: 1000 }, 10.5, 2000)).toBeCloseTo(-0.5);
+  });
+});
+
+describe('needsGuestPlaybackCorrection', () => {
+  it('restores unauthorized play-state changes immediately', () => {
+    expect(needsGuestPlaybackCorrection(
+      { videoId: 'song', playing: false, currentTime: 12 },
+      { videoId: 'song', isPlaying: true, position: 10, isAd: false, ts: 1_000 },
+      3_000,
+    )).toBe(true);
+  });
+
+  it('ignores normal clock progress inside the drift threshold', () => {
+    expect(needsGuestPlaybackCorrection(
+      { videoId: 'song', playing: true, currentTime: 12.2 },
+      { videoId: 'song', isPlaying: true, position: 10, isAd: false, ts: 1_000 },
+      3_000,
+    )).toBe(false);
   });
 });

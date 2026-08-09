@@ -12,9 +12,39 @@ export type PlaybackCommand =
   | Readonly<{ command: 'next' }>
   | Readonly<{ command: 'seek-relative'; offsetSeconds: number }>
   | Readonly<{ command: 'seek-to'; positionSeconds: number; fastSeek?: boolean }>
-  | Readonly<{ command: 'set-loop'; enabled: boolean }>;
+  | Readonly<{ command: 'set-loop'; enabled: boolean }>
+  | Readonly<{ command: 'set-playback-rate'; playbackRate: number }>;
 
 export type PlayerDocument = PlaybackDocument & Pick<Document, 'getElementById'>;
+
+export function isPlaybackCommand(value: unknown): value is PlaybackCommand {
+  if (!value || typeof value !== 'object') return false;
+  const command = value as Record<string, unknown>;
+  switch (command.command) {
+    case 'play':
+    case 'pause':
+    case 'stop':
+    case 'toggle-playback':
+    case 'previous':
+    case 'next':
+      return true;
+    case 'seek-relative':
+      return typeof command.offsetSeconds === 'number' && Number.isFinite(command.offsetSeconds);
+    case 'seek-to':
+      return typeof command.positionSeconds === 'number'
+        && Number.isFinite(command.positionSeconds)
+        && (command.fastSeek === undefined || typeof command.fastSeek === 'boolean');
+    case 'set-loop':
+      return typeof command.enabled === 'boolean';
+    case 'set-playback-rate':
+      return typeof command.playbackRate === 'number'
+        && Number.isFinite(command.playbackRate)
+        && command.playbackRate >= 0.25
+        && command.playbackRate <= 4;
+    default:
+      return false;
+  }
+}
 
 type YouTubeMoviePlayer = HTMLElement & {
   previousVideo?: () => void;
@@ -50,6 +80,12 @@ export async function applyPlaybackCommand(
       return seekTo(video, command.positionSeconds, command.fastSeek === true);
     case 'set-loop':
       video.loop = command.enabled;
+      return true;
+    case 'set-playback-rate':
+      if (!Number.isFinite(command.playbackRate) || command.playbackRate < 0.25 || command.playbackRate > 4) {
+        return false;
+      }
+      video.playbackRate = command.playbackRate;
       return true;
     case 'previous':
       return invokeNavigation(doc, 'previous');

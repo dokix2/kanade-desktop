@@ -103,6 +103,7 @@ export const ko = {
     toastCodeCopied: '세션 코드 복사됨',
     toastReconnecting: '연결 끊김. 재연결 시도 중…',
     toastReconnected: '연결 복구됨',
+    toastPlaybackHostOnly: '호스트만 재생을 조작할 수 있습니다',
 
     tabsQueue: '큐',
     tabsChat: '채팅',
@@ -205,6 +206,7 @@ export const en: typeof ko = {
     toastCodeCopied: 'Session code copied',
     toastReconnecting: 'Disconnected. Reconnecting…',
     toastReconnected: 'Reconnected',
+    toastPlaybackHostOnly: 'Only the host can control playback',
 
     tabsQueue: 'Queue',
     tabsChat: 'Chat',
@@ -307,6 +309,7 @@ export const ja: typeof ko = {
     toastCodeCopied: 'セッションコードをコピーしました',
     toastReconnecting: '切断中…再接続を試みています',
     toastReconnected: '再接続しました',
+    toastPlaybackHostOnly: '再生を操作できるのはホストのみです',
 
     tabsQueue: 'キュー',
     tabsChat: 'チャット',

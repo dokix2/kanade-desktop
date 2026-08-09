@@ -9,10 +9,14 @@ import { sessionRoom } from './plugins/session-room/index.js';
 import { mediaControlApi } from './plugins/media-control-api/index.js';
 import { systemMediaSession } from './plugins/system-media-session/index.js';
 import { nativePictureInPicture } from './plugins/native-picture-in-picture/index.js';
-import { setLocale, detectLocale, type Locale } from './i18n/index.js';
+import { setLocale, detectLocale, getLocale, type Locale } from './i18n/index.js';
 import { getPageVideoId } from './lib/youtube-dom/video-id.js';
 import { APP_EVENTS, APP_IPC } from './shared/app-events.js';
 import { MAIN_WORLD_PLAYBACK_IDENTITY_BRIDGE_SOURCE } from './lib/playback/playback-identity-bridge.js';
+import {
+  setupPlaybackRendererBridge,
+  type PlaybackIpcRendererLike,
+} from './lib/playback/playback-renderer-bridge.js';
 
 
 const kanadeMode = (process.argv.find((a) => a.startsWith('--kanade-mode=')) ?? '').split('=')[1] || 'browse';
@@ -67,8 +71,32 @@ ipcRenderer.on(APP_EVENTS.localeChanged, (_e, newLocale: Locale | null) => {
   setLocale(newLocale ?? detectLocale());
 });
 
-void initLocale().then(() => loadAllRendererPlugins(plugins));
+let disposePlaybackBridge: (() => void) | undefined;
+void initLocale().then(async () => {
+  await loadAllRendererPlugins(plugins);
+  disposePlaybackBridge = setupPlaybackRendererBridge(
+    ipcRenderer as unknown as PlaybackIpcRendererLike,
+    {
+      getLocale,
+      subscribeContextChanges: (listener) => {
+        const onLocaleChanged = () => listener();
+        const onAdminVideoChanged = (
+          _event: Electron.IpcRendererEvent,
+          payload: { videoId?: string },
+        ) => listener(payload?.videoId);
+        ipcRenderer.on(APP_EVENTS.localeChanged, onLocaleChanged);
+        ipcRenderer.on(APP_EVENTS.adminVideoDataChanged, onAdminVideoChanged);
+        return () => {
+          ipcRenderer.removeListener(APP_EVENTS.localeChanged, onLocaleChanged);
+          ipcRenderer.removeListener(APP_EVENTS.adminVideoDataChanged, onAdminVideoChanged);
+        };
+      },
+    },
+  );
+});
 
 window.addEventListener('unload', () => {
+  disposePlaybackBridge?.();
+  disposePlaybackBridge = undefined;
   void unloadAllRendererPlugins();
 }, { once: true });

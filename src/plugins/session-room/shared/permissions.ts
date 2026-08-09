@@ -33,9 +33,8 @@ export function canApplyQueueOp(args: {
 
 export function canBroadcastPlayerState(args: {
   senderIsHost: boolean;
-  permission: PermissionMode;
 }): boolean {
-  return args.senderIsHost || args.permission === 'all';
+  return args.senderIsHost;
 }
 
 export function canChangePermission(args: { senderIsHost: boolean }): boolean {

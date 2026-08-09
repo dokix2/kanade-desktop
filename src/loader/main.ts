@@ -33,6 +33,19 @@ function createBackendContext(
         disposers.push(dispose);
         return dispose;
       },
+      onFromRenderer: (event, listener) => {
+        const channel = `plugin:${id}:${event}`;
+        const wrapped = (ipcEvent: Electron.IpcMainEvent, ...args: unknown[]) => listener({
+          id: ipcEvent.sender.id,
+          send: (replyEvent, ...replyArgs) => {
+            ipcEvent.sender.send(`plugin:${id}:${replyEvent}`, ...replyArgs);
+          },
+        }, ...args);
+        ipcMain.on(channel, wrapped);
+        const dispose = () => ipcMain.removeListener(channel, wrapped);
+        disposers.push(dispose);
+        return dispose;
+      },
     },
     window: win,
   };

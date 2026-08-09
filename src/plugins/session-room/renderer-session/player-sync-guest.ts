@@ -1,6 +1,9 @@
 import type { RendererContext } from '../../../types/plugins.js';
 import { getPageVideoId } from '../../../lib/youtube-dom/video-id.js';
-import { waitForElement } from '../../../lib/youtube-dom/wait-for-element.js';
+import {
+  getPlaybackStateObserver,
+  type PlaybackSnapshot,
+} from '../../../lib/playback/playback-state-observer.js';
 import type { PlayerState } from '../shared/types.js';
 import { computeDrift, expectedHostPosition } from '../shared/player-position.js';
 import { DRIFT_CORRECT_THRESHOLD_S } from '../shared/constants.js';
@@ -10,26 +13,32 @@ export function setupGuestPlayerSync(ctx: RendererContext, isHost: () => boolean
   let myAdState = false;
   const lifecycle = new AbortController();
   const stopAd = observeAdState((v) => { myAdState = v; });
+  const observer = getPlaybackStateObserver();
+  let lastHostState: PlayerState | null = null;
+  let applyingHostState = false;
 
   let videoEl: HTMLVideoElement | null = null;
-  const rebindVideo = async () => {
-    const el = await waitForElement('video', {
-      timeoutMs: 5_000,
-      signal: lifecycle.signal,
-    });
-    if (lifecycle.signal.aborted) return;
+  const rebindVideo = () => {
+    const el = observer.activeVideo;
     if (!el || el === videoEl) return;
-    videoEl = el as HTMLVideoElement;
+    videoEl = el;
   };
 
   const onPlayerState = (event: PlayerState) => {
     if (isHost()) return;
+    lastHostState = event;
     if (!videoEl) return;
     // Different video — main process handles via webContents.loadURL; renderer
     // skips until the new page loads and this listener re-fires with a matching
     // URL. Host's IFrame Player API methods are silently absent until polymer
     // boots, so the <video> element is the reliable surface for play/pause/seek.
-    if (getPageVideoId() !== event.videoId) return;
+    if ((observer.current?.videoId ?? getPageVideoId()) !== event.videoId) return;
+
+    applyingHostState = true;
+    if (typeof event.loopEnabled === 'boolean') videoEl.loop = event.loopEnabled;
+    if (typeof event.playbackRate === 'number' && Number.isFinite(event.playbackRate)) {
+      videoEl.playbackRate = event.playbackRate;
+    }
 
     const wasPlaying = !videoEl.paused && !videoEl.ended;
     const stateChanged = wasPlaying !== event.isPlaying;
@@ -54,18 +63,27 @@ export function setupGuestPlayerSync(ctx: RendererContext, isHost: () => boolean
       }
       if (wasPlaying) videoEl.pause();
     }
+    queueMicrotask(() => { applyingHostState = false; });
   };
 
   const onDrift = (msg: { videoId: string; position: number; ts: number }) => {
     if (isHost()) return;
     if (myAdState) return;
     if (!videoEl) return;
-    if (getPageVideoId() !== msg.videoId) return;
+    if ((observer.current?.videoId ?? getPageVideoId()) !== msg.videoId) return;
     const drift = computeDrift(msg, videoEl.currentTime, Date.now());
     if (Math.abs(drift) > DRIFT_CORRECT_THRESHOLD_S) {
       videoEl.currentTime = msg.position + (Date.now() - msg.ts) / 1000;
     }
   };
+
+  const restoreUnauthorizedDivergence = (snapshot: PlaybackSnapshot | null) => {
+    rebindVideo();
+    if (isHost() || applyingHostState || !snapshot || !lastHostState) return;
+    if (!needsGuestPlaybackCorrection(snapshot, lastHostState, Date.now())) return;
+    onPlayerState(lastHostState);
+  };
+  const unsubscribeObserver = observer.subscribe(restoreUnauthorizedDivergence);
 
   const disposeIpc = ctx.ipc.on('event', (event) => {
     const e = event as { type: string; payload: unknown };
@@ -81,7 +99,7 @@ export function setupGuestPlayerSync(ctx: RendererContext, isHost: () => boolean
   // heartbeat. expectedHostPosition inside onPlayerState compensates for the
   // store→apply delay using state.ts.
   const applyCurrentState = async () => {
-    await rebindVideo();
+    rebindVideo();
     if (!videoEl) return;
     if (isHost()) return;
     try {
@@ -100,9 +118,21 @@ export function setupGuestPlayerSync(ctx: RendererContext, isHost: () => boolean
 
   return () => {
     lifecycle.abort();
+    unsubscribeObserver();
     stopAd();
     disposeIpc();
     document.removeEventListener('yt-navigate-finish', onNavigate);
     window.removeEventListener('load', onLoad);
   };
+}
+
+export function needsGuestPlaybackCorrection(
+  snapshot: Pick<PlaybackSnapshot, 'videoId' | 'playing' | 'currentTime'>,
+  host: PlayerState,
+  now: number,
+): boolean {
+  if (snapshot.videoId !== host.videoId) return false;
+  if (snapshot.playing !== host.isPlaying) return true;
+  const expected = host.isPlaying ? expectedHostPosition(host, now) : host.position;
+  return Math.abs(snapshot.currentTime - expected) > DRIFT_CORRECT_THRESHOLD_S;
 }

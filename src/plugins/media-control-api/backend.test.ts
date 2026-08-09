@@ -147,6 +147,31 @@ describe('MediaControlBackend integration commands', () => {
     await expect(result).rejects.toThrow('Next track is unavailable.');
   });
 
+  it('routes playback commands through the canonical coordinator when configured', async () => {
+    const execute = vi.fn(async () => ({ ok: true as const }));
+    const coordinator = {
+      current: { owner: null, state: null, revision: 0 },
+      execute,
+      subscribe: vi.fn(() => vi.fn()),
+    };
+    const backend = new MediaControlBackend(
+      context(),
+      '/tmp/kanade-media-control-test.sock',
+      integrations(),
+      undefined,
+      coordinator,
+    );
+
+    await backend.handleCommand({
+      protocolVersion: 1,
+      type: 'command',
+      requestId: 'canonical-next',
+      command: 'next',
+    });
+
+    expect(execute).toHaveBeenCalledWith({ command: 'next' });
+  });
+
   it('invalidates shared metadata and refreshes the current playback without waiting for progress', async () => {
     let title = 'Before';
     const metadata = {

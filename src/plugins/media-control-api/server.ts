@@ -86,7 +86,7 @@ export class MediaControlServer {
     socket.once('close', cleanup);
     socket.once('error', (error) => {
       cleanup();
-      this.options.onError?.(error);
+      if (!isExpectedClientDisconnect(error)) this.options.onError?.(error);
     });
   }
 
@@ -137,6 +137,11 @@ export class MediaControlServer {
       message,
     }));
   }
+}
+
+function isExpectedClientDisconnect(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'EPIPE' || code === 'ECONNRESET';
 }
 
 async function removeStaleSocket(socketPath: string): Promise<void> {
