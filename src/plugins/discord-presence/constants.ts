@@ -19,7 +19,11 @@ export const SEEK_THRESHOLD_SECONDS = 2;
 /** Retry interval for Discord connection attempts (ms). */
 export const RECONNECT_BACKOFF_MS = 5_000;
 
+/** Small cushion after the predicted media end before clearing stale activity. */
+export const PLAYBACK_END_GRACE_MS = 1_500;
+
 export enum TimerKey {
   ClearActivity = 'clearActivity',
+  PlaybackEnd = 'playbackEnd',
   DiscordConnectRetry = 'discordConnectRetry',
 }

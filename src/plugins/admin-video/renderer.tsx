@@ -5,6 +5,9 @@ import { injectAdminStyles } from '../../admin/components/styles.js';
 import { VideoDrawer, type DraftData } from './components/VideoDrawer.js';
 import { installVideoChannelBridge } from './channel-bridge.js';
 import type { AdminVideoData } from './types.js';
+import { getPageVideoId } from '../../lib/youtube-dom/video-id.js';
+import { waitForElement } from '../../lib/youtube-dom/wait-for-element.js';
+import { APP_EVENTS } from '../../shared/app-events.js';
 
 // In-memory drafts keyed by videoId. Survives drawer open/close within the
 // session so users don't lose in-progress form data; cleared on commit.
@@ -13,34 +16,16 @@ const drafts = new Map<string, DraftData>();
 const BUTTON_ID = 'kanade-admin-video-btn';
 const DRAWER_ID = 'kanade-admin-video-drawer';
 
-function extractVideoId(): string | null {
-  const p = new URLSearchParams(window.location.search).get('v');
-  if (p) return p;
-  const m = window.location.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]+)/);
-  return m ? m[1] : null;
-}
-
-function waitForElement(selector: string, timeout = 10000): Promise<Element | null> {
-  const existing = document.querySelector(selector);
-  if (existing) return Promise.resolve(existing);
-  return new Promise((resolve) => {
-    const t = setTimeout(() => { ob.disconnect(); resolve(null); }, timeout);
-    const ob = new MutationObserver(() => {
-      const el = document.querySelector(selector);
-      if (el) { ob.disconnect(); clearTimeout(t); resolve(el); }
-    });
-    ob.observe(document.body, { childList: true, subtree: true });
-  });
-}
-
-export function setupRenderer(ctx: RendererContext): void {
+export function setupRenderer(ctx: RendererContext): () => void {
   injectAdminStyles();
-  installVideoChannelBridge();
+  const disposeChannelBridgeInstall = installVideoChannelBridge();
   let currentVideoId: string | null = null;
   let requestId = 0;
+  let disposeDrawer: (() => void) | null = null;
+  const lifecycle = new AbortController();
 
   async function onNavigate(): Promise<void> {
-    const videoId = extractVideoId();
+    const videoId = getPageVideoId();
     removeUI();
     currentVideoId = videoId;
     if (!videoId) return;
@@ -59,7 +44,7 @@ export function setupRenderer(ctx: RendererContext): void {
     const registered = stateResp.ok ? stateResp.data.registered : false;
     const initialData: AdminVideoData | null = stateResp.ok ? (stateResp.data.video ?? null) : null;
 
-    await waitForElement('ytd-watch-metadata');
+    await waitForElement('ytd-watch-metadata', { signal: lifecycle.signal });
     if (myRequest !== requestId) return;
 
     mountButton(videoId, registered, initialData);
@@ -77,9 +62,8 @@ export function setupRenderer(ctx: RendererContext): void {
   }
 
   function openDrawer(videoId: string, mode: 'create' | 'edit', initialData: AdminVideoData | null): void {
-    let container = document.getElementById(DRAWER_ID);
-    if (container) container.remove();
-    container = document.createElement('div');
+    closeDrawer();
+    const container = document.createElement('div');
     container.id = DRAWER_ID;
     document.body.appendChild(container);
     const dispose = render(
@@ -92,29 +76,50 @@ export function setupRenderer(ctx: RendererContext): void {
           initialDraft={drafts.get(videoId) ?? null}
           onDraftChange={(d) => drafts.set(videoId, d)}
           onDraftDiscard={() => drafts.delete(videoId)}
-          onClose={() => { dispose(); container?.remove(); }}
+          onClose={closeDrawer}
           onCommitted={() => {
             drafts.delete(videoId);
-            dispose(); container?.remove();
+            closeDrawer();
             void onNavigate();
           }}
         />
       ),
       container!,
     );
+    disposeDrawer = dispose;
+  }
+
+  function closeDrawer(): void {
+    const dispose = disposeDrawer;
+    disposeDrawer = null;
+    dispose?.();
+    document.getElementById(DRAWER_ID)?.remove();
   }
 
   function removeUI(): void {
     document.getElementById(BUTTON_ID)?.remove();
-    document.getElementById(DRAWER_ID)?.remove();
+    closeDrawer();
   }
 
-  document.addEventListener('yt-navigate-finish', () => {
+  const onNavigationFinished = () => {
     currentVideoId = null;
     void onNavigate();
-  });
-  window.addEventListener('load', () => void onNavigate());
+  };
+  const onLoad = () => { void onNavigate(); };
+  const onSettingsChanged = () => { void onNavigate(); };
+  document.addEventListener('yt-navigate-finish', onNavigationFinished);
+  window.addEventListener('load', onLoad);
 
   // Re-check auth and re-mount (or unmount) whenever settings change.
-  ipcRenderer.on('settings:changed', () => void onNavigate());
+  ipcRenderer.on(APP_EVENTS.settingsChanged, onSettingsChanged);
+
+  return () => {
+    lifecycle.abort();
+    requestId += 1;
+    document.removeEventListener('yt-navigate-finish', onNavigationFinished);
+    window.removeEventListener('load', onLoad);
+    ipcRenderer.removeListener(APP_EVENTS.settingsChanged, onSettingsChanged);
+    disposeChannelBridgeInstall();
+    removeUI();
+  };
 }

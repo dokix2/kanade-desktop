@@ -1,27 +1,19 @@
-import { contextBridge, ipcRenderer } from 'electron';
-import { loadAllRendererPlugins } from './loader/renderer.js';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
+import { loadAllRendererPlugins, unloadAllRendererPlugins } from './loader/renderer.js';
 import { relationOverlay } from './plugins/relation-overlay/index.js';
 import { adminVideo } from './plugins/admin-video/index.js';
 import { adminChannel } from './plugins/admin-channel/index.js';
 import { discordPresence } from './plugins/discord-presence/index.js';
 import { urlPrompt } from './plugins/url-prompt/index.js';
 import { sessionRoom } from './plugins/session-room/index.js';
+import { mediaControlApi } from './plugins/media-control-api/index.js';
+import { systemMediaSession } from './plugins/system-media-session/index.js';
+import { nativePictureInPicture } from './plugins/native-picture-in-picture/index.js';
 import { setLocale, detectLocale, type Locale } from './i18n/index.js';
+import { getPageVideoId } from './lib/youtube-dom/video-id.js';
+import { APP_EVENTS, APP_IPC } from './shared/app-events.js';
+import { MAIN_WORLD_PLAYBACK_IDENTITY_BRIDGE_SOURCE } from './lib/playback/playback-identity-bridge.js';
 
-
-contextBridge.exposeInMainWorld('kanade', {
-  version: '0.0.1',
-  ipc: {
-    send: (channel: string, ...args: unknown[]) => ipcRenderer.send(channel, ...args),
-    invoke: (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args),
-    on: (channel: string, listener: (...args: unknown[]) => void) => {
-      ipcRenderer.on(channel, (_event, ...args) => listener(...args));
-    },
-  },
-  platform: {
-    isYouTubeMusic: () => location.hostname === 'music.youtube.com',
-  },
-});
 
 const kanadeMode = (process.argv.find((a) => a.startsWith('--kanade-mode=')) ?? '').split('=')[1] || 'browse';
 const kanadeRoom = (process.argv.find((a) => a.startsWith('--kanade-room=')) ?? '').split('=')[1] || '';
@@ -32,23 +24,14 @@ contextBridge.exposeInMainWorld('kanadeRoom', kanadeRoom);
 (globalThis as Record<string, unknown>).kanadeMode = kanadeMode;
 (globalThis as Record<string, unknown>).kanadeRoom = kanadeRoom;
 
-// YouTube navigation detection (runs on every page load)
-function extractVideoId(): string | null {
-  // Standard: /watch?v=VIDEO_ID
-  const param = new URLSearchParams(window.location.search).get('v');
-  if (param) return param;
-
-  // Shorts: /shorts/VIDEO_ID
-  const shortsMatch = window.location.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]+)/);
-  if (shortsMatch) return shortsMatch[1];
-
-  return null;
-}
+void webFrame.executeJavaScript(MAIN_WORLD_PLAYBACK_IDENTITY_BRIDGE_SOURCE).catch((error) => {
+  console.warn('[kanade] playback identity bridge failed:', error);
+});
 
 function onNavigate(): void {
-  const videoId = extractVideoId();
+  const videoId = getPageVideoId();
   console.log('[kanade] navigated:', window.location.href, 'videoId:', videoId);
-  ipcRenderer.send('navigation:changed', {
+  ipcRenderer.send(APP_IPC.navigationChanged, {
     url: window.location.href,
     videoId,
   });
@@ -66,19 +49,26 @@ const plugins = {
   'discord-presence': discordPresence,
   'url-prompt': urlPrompt,
   'session-room': sessionRoom,
+  'media-control-api': mediaControlApi,
+  'system-media-session': systemMediaSession,
+  'native-picture-in-picture': nativePictureInPicture,
 };
 
 async function initLocale(): Promise<void> {
   try {
-    const settings = await ipcRenderer.invoke('settings:get');
-    if (settings?.locale) setLocale(settings.locale);
+    const locale = await ipcRenderer.invoke(APP_IPC.localeGet);
+    if (locale) setLocale(locale);
   } catch (e) {
     console.warn('[kanade] i18n init failed:', e);
   }
 }
 
-ipcRenderer.on('i18n:locale-changed', (_e, newLocale: Locale | null) => {
+ipcRenderer.on(APP_EVENTS.localeChanged, (_e, newLocale: Locale | null) => {
   setLocale(newLocale ?? detectLocale());
 });
 
 void initLocale().then(() => loadAllRendererPlugins(plugins));
+
+window.addEventListener('unload', () => {
+  void unloadAllRendererPlugins();
+}, { once: true });

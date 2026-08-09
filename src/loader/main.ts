@@ -1,16 +1,46 @@
 import type { BrowserWindow, IpcMain } from 'electron';
-import type { BackendContext, PluginDef } from '../types/plugins.js';
+import type { BackendContext, PluginCleanup, PluginDef } from '../types/plugins.js';
 
-const loadedPlugins = new Map<string, PluginDef>();
+type LoadedPlugin = Readonly<{
+  def: PluginDef;
+  disposeContext: () => void;
+  cleanup?: PluginCleanup;
+}>;
 
-function createBackendContext(id: string, win: BrowserWindow, ipcMain: IpcMain): BackendContext {
-  return {
+const loadedPlugins = new Map<string, LoadedPlugin>();
+
+function createBackendContext(
+  id: string,
+  win: BrowserWindow,
+  ipcMain: IpcMain,
+): { context: BackendContext; dispose: () => void } {
+  const disposers: Array<() => void> = [];
+  const context: BackendContext = {
     ipc: {
       send: (event, ...args) => win.webContents.send(`plugin:${id}:${event}`, ...args),
-      handle: (event, listener) => ipcMain.handle(`plugin:${id}:${event}`, (_e, ...args) => listener(...args)),
-      on: (event, listener) => ipcMain.on(`plugin:${id}:${event}`, (_e, ...args) => listener(...args)),
+      handle: (event, listener) => {
+        const channel = `plugin:${id}:${event}`;
+        ipcMain.handle(channel, (_e, ...args) => listener(...args));
+        const dispose = () => ipcMain.removeHandler(channel);
+        disposers.push(dispose);
+        return dispose;
+      },
+      on: (event, listener) => {
+        const channel = `plugin:${id}:${event}`;
+        const wrapped = (_event: Electron.IpcMainEvent, ...args: unknown[]) => listener(...args);
+        ipcMain.on(channel, wrapped);
+        const dispose = () => ipcMain.removeListener(channel, wrapped);
+        disposers.push(dispose);
+        return dispose;
+      },
     },
     window: win,
+  };
+  return {
+    context,
+    dispose: () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+    },
   };
 }
 
@@ -19,26 +49,47 @@ export async function loadAllMainPlugins(
   win: BrowserWindow,
   ipcMain: IpcMain,
 ): Promise<void> {
+  if (loadedPlugins.size > 0) await unloadAllMainPlugins();
+
   for (const [id, def] of Object.entries(plugins)) {
     if (def.config?.enabled === false) continue;
 
-    const ctx = createBackendContext(id, win, ipcMain);
-
-    if (typeof def.backend === 'function') {
-      await def.backend(ctx);
-    } else if (def.backend?.start) {
-      await def.backend.start(ctx);
+    const { context, dispose } = createBackendContext(id, win, ipcMain);
+    try {
+      let cleanup: void | PluginCleanup = undefined;
+      if (typeof def.backend === 'function') {
+        cleanup = await def.backend(context);
+      } else if (def.backend?.start) {
+        cleanup = await def.backend.start(context);
+      }
+      loadedPlugins.set(id, {
+        def,
+        disposeContext: dispose,
+        ...(typeof cleanup === 'function' ? { cleanup } : {}),
+      });
+    } catch (error) {
+      dispose();
+      console.error(`[kanade-loader] FAILED main plugin: ${id}`, error);
     }
-
-    loadedPlugins.set(id, def);
   }
 }
 
 export async function unloadAllMainPlugins(): Promise<void> {
-  for (const [, def] of loadedPlugins) {
-    if (typeof def.backend !== 'function' && def.backend?.stop) {
-      await def.backend.stop();
+  const entries = [...loadedPlugins.entries()].reverse();
+  loadedPlugins.clear();
+  for (const [id, { def, disposeContext, cleanup }] of entries) {
+    try {
+      try {
+        if (typeof def.backend !== 'function' && def.backend?.stop) {
+          await def.backend.stop();
+        }
+      } finally {
+        await cleanup?.();
+      }
+    } catch (error) {
+      console.error(`[kanade-loader] FAILED stopping main plugin: ${id}`, error);
+    } finally {
+      disposeContext();
     }
   }
-  loadedPlugins.clear();
 }

@@ -22,6 +22,12 @@ export const ko = {
     tabArtists: '아티스트',
     emptyNoRecordings: '녹음 없음',
   },
+  nativePip: {
+    menuTitle: '비디오',
+    enter: 'macOS 화면 속 화면 시작',
+    exit: 'macOS 화면 속 화면 종료',
+    activeOverlay: 'macOS 화면 속 화면에서 재생 중',
+  },
   settings: {
     title: '환경설정',
     adminApiKey: '어드민 API 키',
@@ -118,6 +124,12 @@ export const en: typeof ko = {
     tabArtists: 'Artists',
     emptyNoRecordings: 'No recordings',
   },
+  nativePip: {
+    menuTitle: 'Video',
+    enter: 'Enter macOS Picture in Picture',
+    exit: 'Exit macOS Picture in Picture',
+    activeOverlay: 'Playing in macOS Picture in Picture',
+  },
   settings: {
     title: 'Settings',
     adminApiKey: 'Admin API Key',
@@ -213,6 +225,12 @@ export const ja: typeof ko = {
     tabCovers: 'カバー',
     tabArtists: 'アーティスト',
     emptyNoRecordings: '録音なし',
+  },
+  nativePip: {
+    menuTitle: 'ビデオ',
+    enter: 'macOS ピクチャ・イン・ピクチャを開始',
+    exit: 'macOS ピクチャ・イン・ピクチャを終了',
+    activeOverlay: 'macOS ピクチャ・イン・ピクチャで再生中',
   },
   settings: {
     title: '設定',

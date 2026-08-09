@@ -9,6 +9,8 @@ export interface PlayerStateUpdate {
   uiLang: string;
   domTitle: string;
   domChannel: string | null;
+  channelId?: string | null;
+  channelUrl?: string | null;
   isLive: boolean;
 }
 

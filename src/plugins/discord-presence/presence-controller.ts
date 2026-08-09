@@ -1,6 +1,11 @@
-import { PROGRESS_THROTTLE_MS, TimerKey } from './constants.js';
+import {
+  PLAYBACK_END_GRACE_MS,
+  PROGRESS_THROTTLE_MS,
+  TimerKey,
+} from './constants.js';
 import { buildActivity } from './activity-builder.js';
 import { resolveSongInfo } from './song-info-resolver.js';
+import type { PlaybackMetadataProvider } from '../../lib/playback/playback-metadata-service.js';
 import { isSeek } from './utils.js';
 import type { DiscordService } from './discord-service.js';
 import type { TimerManager } from './timer-manager.js';
@@ -20,6 +25,7 @@ const MAX_CACHE = 50;
  * the snapshot then reflects the actually-playing video's real metadata.
  */
 const RESOLVE_SETTLE_DELAY_MS = 1500;
+const PLAYBACK_END_TOLERANCE_SECONDS = 0.25;
 
 export class PresenceController {
   private currentVideoId: string | null = null;
@@ -34,14 +40,21 @@ export class PresenceController {
     private timerManager: TimerManager,
     private getApiBase: () => string,
     private getConfig: () => PresenceConfig,
+    private metadataProvider?: PlaybackMetadataProvider,
   ) {}
 
   async onPlayerStateUpdate(snapshot: PlayerStateUpdate): Promise<void> {
+    if (isPlaybackComplete(snapshot)) {
+      this.onClearPlayer();
+      return;
+    }
+
     const newVideoId = snapshot.videoId;
     const videoChanged = newVideoId !== this.currentVideoId;
     this.lastSnapshot = snapshot;
 
     if (videoChanged) {
+      this.clearActivityTimers();
       this.currentVideoId = newVideoId;
       if (this.pendingResolveTimer) clearTimeout(this.pendingResolveTimer);
       if (this.cache.has(newVideoId)) {
@@ -72,7 +85,7 @@ export class PresenceController {
       clearTimeout(this.pendingResolveTimer);
       this.pendingResolveTimer = null;
     }
-    this.timerManager.clear(TimerKey.ClearActivity);
+    this.clearActivityTimers();
     this.discord.clearActivity();
   }
 
@@ -84,6 +97,7 @@ export class PresenceController {
    * user navigates to a different video.
    */
   invalidate(videoId: string): void {
+    this.metadataProvider?.invalidate(videoId);
     this.cache.delete(videoId);
     if (videoId === this.currentVideoId) {
       if (this.pendingResolveTimer) {
@@ -106,6 +120,7 @@ export class PresenceController {
    * `resolvePending` reads `lastSnapshot` with the new uiLang.
    */
   invalidateAll(): void {
+    this.metadataProvider?.invalidateAll();
     this.cache.clear();
     if (this.currentVideoId) {
       if (this.pendingResolveTimer) {
@@ -123,7 +138,9 @@ export class PresenceController {
     if (!snapshot) return;
 
     const cfg = this.getConfig();
-    const resolved = await resolveSongInfo(snapshot, this.getApiBase(), cfg.titleLanguage);
+    const resolved = this.metadataProvider
+      ? await this.metadataProvider.resolve(snapshot)
+      : await resolveSongInfo(snapshot, this.getApiBase(), cfg.titleLanguage);
     if (videoId !== this.currentVideoId) return;
 
     this.addToCache(videoId, resolved);
@@ -152,25 +169,55 @@ export class PresenceController {
 
     if (trigger || now - this.lastProgressUpdate > PROGRESS_THROTTLE_MS) {
       this.discord.setActivity(buildActivity(song));
-      this.lastSongInfo = song;
       this.lastProgressUpdate = now;
-      this.schedulePauseTimeout(song);
-    } else {
-      this.lastSongInfo = song;
     }
+    this.lastSongInfo = song;
+    this.scheduleActivityExpiry(song);
   }
 
-  private schedulePauseTimeout(song: SongInfo): void {
-    this.timerManager.clear(TimerKey.ClearActivity);
+  private scheduleActivityExpiry(song: SongInfo): void {
+    this.clearActivityTimers();
     const cfg = this.getConfig();
-    if (!song.isPaused || cfg.activityTimeoutMinutes <= 0) return;
+    if (song.isPaused) {
+      if (cfg.activityTimeoutMinutes <= 0) return;
+      this.timerManager.set(
+        TimerKey.ClearActivity,
+        () => this.discord.clearActivity(),
+        cfg.activityTimeoutMinutes * 60 * 1000,
+      );
+      return;
+    }
+    if (
+      song.isLive
+      || !Number.isFinite(song.durationSeconds)
+      || song.durationSeconds <= 0
+    ) return;
+
+    const remainingSeconds = Math.max(0, song.durationSeconds - song.elapsedSeconds);
+    const videoId = song.videoId;
     this.timerManager.set(
-      TimerKey.ClearActivity,
+      TimerKey.PlaybackEnd,
       () => {
-        this.discord.clearActivity();
+        const latest = this.lastSongInfo;
+        if (
+          this.currentVideoId !== videoId
+          || !latest
+          || latest.videoId !== videoId
+          || latest.isPaused
+          || latest.isLive
+        ) return;
+        const latestRemaining = latest.durationSeconds - latest.elapsedSeconds;
+        if (latestRemaining <= PLAYBACK_END_GRACE_MS / 1000) {
+          this.discord.clearActivity();
+        }
       },
-      cfg.activityTimeoutMinutes * 60 * 1000,
+      remainingSeconds * 1_000 + PLAYBACK_END_GRACE_MS,
     );
+  }
+
+  private clearActivityTimers(): void {
+    this.timerManager.clear(TimerKey.ClearActivity);
+    this.timerManager.clear(TimerKey.PlaybackEnd);
   }
 
   private addToCache(videoId: string, info: ResolvedSongInfo): void {
@@ -180,6 +227,17 @@ export class PresenceController {
     }
     this.cache.set(videoId, info);
   }
+}
+
+export function isPlaybackComplete(snapshot: PlayerStateUpdate): boolean {
+  if (snapshot.ended) return true;
+  if (
+    snapshot.isLive
+    || !Number.isFinite(snapshot.duration)
+    || snapshot.duration <= 0
+    || !Number.isFinite(snapshot.currentTime)
+  ) return false;
+  return snapshot.currentTime >= snapshot.duration - PLAYBACK_END_TOLERANCE_SECONDS;
 }
 
 function mergeSongInfo(

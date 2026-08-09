@@ -15,12 +15,16 @@ import type { RealtimeStatus } from './realtime-client.js';
 import { isYouTubeHost } from '../shared/is-youtube-host.js';
 import { unwrapYouTubeRedirect } from '../shared/youtube-redirect.js';
 import { t } from '../../../i18n/index.js';
+import type { PluginCleanup } from '../../../types/plugins.js';
 
 export interface SessionRoomOptions {
   onSessionActiveChange?: (active: boolean) => void;
 }
 
-export async function setupSessionRoomMain(ctx: BackendContext, options?: SessionRoomOptions): Promise<void> {
+export async function setupSessionRoomMain(
+  ctx: BackendContext,
+  options?: SessionRoomOptions,
+): Promise<PluginCleanup> {
   const store = new SessionStateStore();
   const realtime = new RealtimeClient();
 
@@ -187,7 +191,7 @@ export async function setupSessionRoomMain(ctx: BackendContext, options?: Sessio
 
   let prevHostPresent = false;
   let previousMemberKeys = new Set<string>();
-  realtime.onPresence((members) => {
+  const stopPresence = realtime.onPresence((members) => {
     console.log(
       `[session-room] presence: ${members.length} member(s) — ${members.map((m) => `${m.displayName}${m.isHost ? '★' : ''}`).join(', ')}`,
     );
@@ -234,7 +238,7 @@ export async function setupSessionRoomMain(ctx: BackendContext, options?: Sessio
     broadcastState();
   });
 
-  realtime.onEvent(async (event) => {
+  const stopEvents = realtime.onEvent(async (event) => {
     try {
       switch (event.type) {
         case 'QUEUE_OP':
@@ -284,7 +288,7 @@ export async function setupSessionRoomMain(ctx: BackendContext, options?: Sessio
     broadcastState();
   });
 
-  realtime.onStatus((status) => {
+  const stopStatus = realtime.onStatus((status) => {
     console.log(`[session-room] realtime status: ${status}`);
     if (status === 'DISCONNECTED') {
       previousMemberKeys = new Set();
@@ -306,4 +310,15 @@ export async function setupSessionRoomMain(ctx: BackendContext, options?: Sessio
   });
 
   console.log('[session-room] main plugin initialized');
+
+  return async () => {
+    stopStatus();
+    stopEvents();
+    stopPresence();
+    handoff.reset();
+    options?.onSessionActiveChange?.(false);
+    await controller.leaveSession().catch((error) => {
+      console.warn('[session-room] cleanup failed', error);
+    });
+  };
 }

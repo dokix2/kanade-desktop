@@ -2,6 +2,7 @@ import { createPlugin } from '../../loader/create-plugin.js';
 import { setupSessionRoomMain } from './main/index.js';
 import { setupBrowseRenderer } from './renderer-browse/plugin.js';
 import { setupSessionRenderer } from './renderer-session/plugin.js';
+import { createCleanupStack } from '../../lib/lifecycle/cleanup-stack.js';
 
 // Renderer + backend bundle for preload. Main Process must import
 // sessionRoomMain from './main.js' instead — importing this file pulls
@@ -11,7 +12,14 @@ export const sessionRoom = createPlugin({
   description: () => 'Collaborative listening sessions over Supabase Realtime',
   backend: { start: (ctx) => setupSessionRoomMain(ctx) },
   renderer: async (ctx) => {
-    await setupBrowseRenderer(ctx);
-    await setupSessionRenderer(ctx);
+    const resources = createCleanupStack();
+    try {
+      resources.add(await setupBrowseRenderer(ctx));
+      resources.add(await setupSessionRenderer(ctx));
+      return () => resources.dispose();
+    } catch (error) {
+      resources.dispose();
+      throw error;
+    }
   },
 });

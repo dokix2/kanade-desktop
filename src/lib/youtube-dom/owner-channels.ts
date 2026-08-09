@@ -20,6 +20,21 @@ export function findOwnerChannelUc(doc: Document = document): string | null {
   return null;
 }
 
+/** Resolves the current video's UC id, including the main-world bridge fallback. */
+export function resolvePlaybackChannelUc(
+  videoId: string,
+  doc: Document = document,
+): string | null {
+  const ownerId = findOwnerChannelUc(doc);
+  if (ownerId) return ownerId;
+  const root = doc.documentElement;
+  const bridgedVideoId = root?.dataset.kanadeVideoId;
+  const bridgedChannelId = root?.dataset.kanadeVideoChannelId;
+  return bridgedVideoId === videoId && UC_RE.test(bridgedChannelId ?? '')
+    ? bridgedChannelId ?? null
+    : null;
+}
+
 interface MoviePlayerEl extends HTMLElement {
   getVideoData?: () => { author?: string };
 }

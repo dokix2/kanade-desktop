@@ -1,7 +1,11 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { extractOwnerLabel, findOwnerChannelUc } from './owner-channels.js';
+import {
+  extractOwnerLabel,
+  findOwnerChannelUc,
+  resolvePlaybackChannelUc,
+} from './owner-channels.js';
 
 function makeDoc(html: string): Document {
   return new JSDOM(`<!DOCTYPE html><html><body>${html}</body></html>`).window.document;
@@ -46,6 +50,22 @@ describe('findOwnerChannelUc', () => {
 
   it('returns null when no owner anchors exist', () => {
     expect(findOwnerChannelUc(makeDoc(''))).toBeNull();
+  });
+});
+
+describe('resolvePlaybackChannelUc', () => {
+  it('uses a matching main-world bridge when the owner href has no UC id', () => {
+    const doc = makeDoc('<ytd-video-owner-renderer><a href="/@handle">Channel</a></ytd-video-owner-renderer>');
+    doc.documentElement.dataset.kanadeVideoId = 'video-1';
+    doc.documentElement.dataset.kanadeVideoChannelId = 'UCabcdefghijklmnopqrstuv';
+    expect(resolvePlaybackChannelUc('video-1', doc)).toBe('UCabcdefghijklmnopqrstuv');
+  });
+
+  it('rejects a bridged channel from a stale video', () => {
+    const doc = makeDoc('');
+    doc.documentElement.dataset.kanadeVideoId = 'old-video';
+    doc.documentElement.dataset.kanadeVideoChannelId = 'UCabcdefghijklmnopqrstuv';
+    expect(resolvePlaybackChannelUc('video-1', doc)).toBeNull();
   });
 });
 

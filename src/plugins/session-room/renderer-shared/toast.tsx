@@ -19,6 +19,9 @@ interface Toast {
 const [toasts, setToasts] = createSignal<Toast[]>([]);
 
 let mounted = false;
+let owners = 0;
+let disposeMountedRoot: (() => void) | null = null;
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 const TOAST_CSS = `
 .kanade-toast-container {
@@ -70,12 +73,25 @@ function ToastContainer() {
  * Appends the toast container to document.body and injects CSS.
  * Safe to call multiple times — only mounts once.
  */
-export function mountToastContainer(): void {
-  if (mounted) return;
+export function mountToastContainer(): () => void {
+  owners += 1;
+  if (!mounted) mountSharedContainer();
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    owners = Math.max(0, owners - 1);
+    if (owners === 0) disposeMountedRoot?.();
+  };
+}
+
+function mountSharedContainer(): void {
   mounted = true;
 
   // Inject styles
   const styleEl = document.createElement('style');
+  styleEl.dataset.kanadeToastStyle = '';
   styleEl.textContent = TOAST_CSS;
   document.head.appendChild(styleEl);
 
@@ -85,11 +101,23 @@ export function mountToastContainer(): void {
   document.body.appendChild(el);
 
   el.dataset.theme = detectYouTubeTheme();
-  subscribeYouTubeTheme((theme) => {
+  const unsubscribeTheme = subscribeYouTubeTheme((theme) => {
     el.dataset.theme = theme;
   });
 
-  render(() => <ToastContainer />, el);
+  const disposeSolid = render(() => <ToastContainer />, el);
+  disposeMountedRoot = () => {
+    if (!mounted) return;
+    mounted = false;
+    disposeMountedRoot = null;
+    unsubscribeTheme();
+    disposeSolid();
+    el.remove();
+    styleEl.remove();
+    for (const timer of toastTimers.values()) clearTimeout(timer);
+    toastTimers.clear();
+    setToasts([]);
+  };
 }
 
 /**
@@ -99,7 +127,9 @@ export function mountToastContainer(): void {
 export function showToast(text: string, kind: ToastKind = 'info', durationMs = 3000): void {
   const id = Math.random().toString(36).slice(2);
   setToasts((prev) => [...prev, { id, text, kind }]);
-  setTimeout(() => {
+  const timer = setTimeout(() => {
+    toastTimers.delete(id);
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, durationMs);
+  toastTimers.set(id, timer);
 }

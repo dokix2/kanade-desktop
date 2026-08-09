@@ -12,6 +12,7 @@ import type { RendererContext } from '../../types/plugins.js';
 import { injectAdminStyles } from '../../admin/components/styles.js';
 import {
   extractChannelName,
+  capturePageLoadKey,
   isChannelPage,
   isStaleAfterSpaNav,
   resolveChannelId,
@@ -24,8 +25,9 @@ import {
   setTabSelected,
 } from './tab-dom.js';
 import { createPanelController } from './panel-controller.js';
+import { APP_EVENTS } from '../../shared/app-events.js';
 
-export function setupRenderer(ctx: RendererContext): void {
+export function setupRenderer(ctx: RendererContext): () => void {
   injectAdminStyles();
   const panel = createPanelController(ctx);
 
@@ -85,7 +87,23 @@ export function setupRenderer(ctx: RendererContext): void {
     insertKanadeTab(tabBar.tabList, tabBar.anchorBefore);
   }
 
-  document.addEventListener('yt-navigate-finish', () => void onNavigate());
-  window.addEventListener('load', () => void onNavigate());
-  ipcRenderer.on('settings:changed', () => void onNavigate());
+  const onNavigationFinished = () => { void onNavigate(); };
+  const onLoad = () => {
+    capturePageLoadKey();
+    void onNavigate();
+  };
+  const onSettingsChanged = () => { void onNavigate(); };
+  document.addEventListener('yt-navigate-finish', onNavigationFinished);
+  window.addEventListener('load', onLoad);
+  ipcRenderer.on(APP_EVENTS.settingsChanged, onSettingsChanged);
+
+  return () => {
+    panel.hide();
+    removeKanadeTab();
+    document.removeEventListener('pointerdown', handleTabEvent, { capture: true });
+    document.removeEventListener('click', handleTabEvent, { capture: true });
+    document.removeEventListener('yt-navigate-finish', onNavigationFinished);
+    window.removeEventListener('load', onLoad);
+    ipcRenderer.removeListener(APP_EVENTS.settingsChanged, onSettingsChanged);
+  };
 }

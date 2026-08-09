@@ -53,6 +53,12 @@ describe('buildActivity', () => {
     expect(a.largeImageText).toBe('⏸\uFE0E');
   });
 
+  it('omits timestamps when playback has reached the media duration', () => {
+    const a = buildActivity(baseSongInfo({ elapsedSeconds: 180, durationSeconds: 180 }));
+    expect(a.startTimestamp).toBeUndefined();
+    expect(a.endTimestamp).toBeUndefined();
+  });
+
   it('omits timestamps for live streams (Infinity duration)', () => {
     const a = buildActivity(baseSongInfo({ durationSeconds: Infinity }));
     expect(a.startTimestamp).toBeUndefined();

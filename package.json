@@ -1,6 +1,6 @@
 {
   "name": "kanade-desktop",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "YouTube desktop client with song relation data",
   "author": "Dong Kim <me@dong.kim>",
   "license": "MIT",
@@ -32,11 +32,6 @@
     "electron-updater": "^6.8.3",
     "nanoid": "^5.1.11",
     "solid-js": "^1.9.12"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "electron"
-    ]
   },
   "devDependencies": {
     "@types/jsdom": "^28.0.1",

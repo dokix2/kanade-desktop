@@ -1,43 +1,25 @@
 // src/plugins/session-room/renderer-session/player-sync-host.ts
 import type { RendererContext } from '../../../types/plugins.js';
+import { getPageVideoId } from '../../../lib/youtube-dom/video-id.js';
+import { waitForElement } from '../../../lib/youtube-dom/wait-for-element.js';
 import { observeAdState } from './ad-detector.js';
 import { DRIFT_CHECK_INTERVAL_MS } from '../shared/constants.js';
-
-function waitForElement(selector: string, timeout = 5_000): Promise<Element | null> {
-  const existing = document.querySelector(selector);
-  if (existing) return Promise.resolve(existing);
-  return new Promise((resolve) => {
-    const t = setTimeout(() => { observer.disconnect(); resolve(null); }, timeout);
-    const observer = new MutationObserver(() => {
-      const el = document.querySelector(selector);
-      if (el) { observer.disconnect(); clearTimeout(t); resolve(el); }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  });
-}
 
 export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean): () => void {
   let isAd = false;
   let driftInterval: number | null = null;
   let lastBroadcast = 0;
+  const lifecycle = new AbortController();
 
   const stopAd = observeAdState((v) => {
     isAd = v;
     if (isHost()) broadcast();
   });
 
-  const extractVideoId = (): string | null => {
-    try {
-      return new URL(location.href).searchParams.get('v');
-    } catch {
-      return null;
-    }
-  };
-
   const broadcast = () => {
     if (!isHost()) return;
     if (!videoEl) return;
-    const videoId = extractVideoId();
+    const videoId = getPageVideoId();
     if (!videoId) return;
     const isPlaying = !videoEl.paused && !videoEl.ended;
     const position = videoEl.currentTime;
@@ -68,7 +50,11 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
   let cleanupVideo: (() => void) | null = null;
 
   const rebindVideo = async () => {
-    const el = await waitForElement('video', 5_000);
+    const el = await waitForElement('video', {
+      timeoutMs: 5_000,
+      signal: lifecycle.signal,
+    });
+    if (lifecycle.signal.aborted) return;
     if (!el || el === videoEl) return;
     cleanupVideo?.();
     videoEl = el as HTMLVideoElement;
@@ -82,15 +68,16 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
   };
 
   const onNavigate = () => { void rebindVideo(); onPlayerEvent(); };
+  const onLoad = () => { void rebindVideo(); };
   document.addEventListener('yt-navigate-finish', onNavigate);
-  window.addEventListener('load', () => { void rebindVideo(); });
+  window.addEventListener('load', onLoad);
   void rebindVideo();
 
   // 30s drift heartbeat
   driftInterval = window.setInterval(() => {
     if (!isHost()) return;
     if (!videoEl) return;
-    const videoId = extractVideoId();
+    const videoId = getPageVideoId();
     if (!videoId) return;
     ctx.ipc.send('player.driftCheck', {
       videoId,
@@ -100,9 +87,11 @@ export function setupHostPlayerSync(ctx: RendererContext, isHost: () => boolean)
   }, DRIFT_CHECK_INTERVAL_MS);
 
   return () => {
+    lifecycle.abort();
     stopAd();
     cleanupVideo?.();
     document.removeEventListener('yt-navigate-finish', onNavigate);
-    if (driftInterval) clearInterval(driftInterval);
+    window.removeEventListener('load', onLoad);
+    if (driftInterval !== null) clearInterval(driftInterval);
   };
 }

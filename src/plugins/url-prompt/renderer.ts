@@ -179,6 +179,10 @@ function showPrompt(): void {
   setTimeout(() => input.focus(), 0);
 }
 
-export function setupRenderer(ctx: RendererContext): void {
-  ctx.ipc.on('show', () => showPrompt());
+export function setupRenderer(ctx: RendererContext): () => void {
+  const unsubscribe = ctx.ipc.on('show', () => showPrompt());
+  return () => {
+    unsubscribe();
+    document.getElementById(OVERLAY_ID)?.remove();
+  };
 }

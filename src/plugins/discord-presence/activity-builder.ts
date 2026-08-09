@@ -22,7 +22,8 @@ export function buildActivity(song: SongInfo): SetActivity {
   } else if (
     !song.isLive &&
     Number.isFinite(song.durationSeconds) &&
-    song.durationSeconds > 0
+    song.durationSeconds > 0 &&
+    song.elapsedSeconds < song.durationSeconds
   ) {
     const startMs = Date.now() - song.elapsedSeconds * 1000;
     activity.startTimestamp = Math.floor(startMs / 1000);

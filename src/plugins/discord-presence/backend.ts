@@ -4,17 +4,24 @@ import { DiscordService } from './discord-service.js';
 import { TimerManager } from './timer-manager.js';
 import { PresenceController } from './presence-controller.js';
 import type { PlayerStateUpdate, PresenceConfig } from './types.js';
+import type { PlaybackMetadataProvider } from '../../lib/playback/playback-metadata-service.js';
 
 let controller: PresenceController | null = null;
 let discord: DiscordService | null = null;
 
-export function setupBackend(ctx: BackendContext): void {
+export function setupBackend(ctx: BackendContext, metadataProvider?: PlaybackMetadataProvider): void {
   const getApiBase = (): string => store.get('kanade').apiBase;
   const timerManager = new TimerManager();
 
   const initialConfig = getPresenceConfig();
   discord = new DiscordService(initialConfig);
-  controller = new PresenceController(discord, timerManager, getApiBase, getPresenceConfig);
+  controller = new PresenceController(
+    discord,
+    timerManager,
+    getApiBase,
+    getPresenceConfig,
+    metadataProvider,
+  );
 
   if (initialConfig.enabled) discord.connect();
 

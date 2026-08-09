@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { PresenceController } from '../presence-controller.js';
+import { PresenceController, isPlaybackComplete } from '../presence-controller.js';
+import { PLAYBACK_END_GRACE_MS, TimerKey } from '../constants.js';
 import type { DiscordService } from '../discord-service.js';
 import type { TimerManager } from '../timer-manager.js';
 import type { PlayerStateUpdate, PresenceConfig } from '../types.js';
@@ -80,6 +81,78 @@ describe('PresenceController', () => {
     const secondActivity = (discord.setActivity as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(secondActivity.details).toBe('Correct Title');
     expect(secondActivity.state).toBe('Correct Chan');
+  });
+
+  it('keeps Discord cleared for ended and duration-complete snapshots', async () => {
+    const { discord, timerManager } = makeServices();
+    const controller = new PresenceController(
+      discord,
+      timerManager,
+      () => 'http://api',
+      () => config,
+    );
+
+    await controller.onPlayerStateUpdate(baseSnapshot());
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.runOnlyPendingTimersAsync();
+    (discord.setActivity as ReturnType<typeof vi.fn>).mockClear();
+    (discord.clearActivity as ReturnType<typeof vi.fn>).mockClear();
+
+    await controller.onPlayerStateUpdate(baseSnapshot({
+      currentTime: 300,
+      paused: true,
+      ended: true,
+    }));
+    await controller.onPlayerStateUpdate(baseSnapshot({
+      currentTime: 300,
+      paused: true,
+      ended: true,
+    }));
+
+    expect(discord.setActivity).not.toHaveBeenCalled();
+    expect(discord.clearActivity).toHaveBeenCalledTimes(2);
+    expect(timerManager.clear).toHaveBeenCalledWith(TimerKey.PlaybackEnd);
+  });
+
+  it('schedules a fallback clear just after the predicted playback end', async () => {
+    const { discord, timerManager } = makeServices();
+    const controller = new PresenceController(
+      discord,
+      timerManager,
+      () => 'http://api',
+      () => config,
+    );
+
+    await controller.onPlayerStateUpdate(baseSnapshot({ currentTime: 295, duration: 300 }));
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.runOnlyPendingTimersAsync();
+
+    const playbackEndCall = (timerManager.set as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([key]) => key === TimerKey.PlaybackEnd,
+    );
+    expect(playbackEndCall).toBeDefined();
+    expect(playbackEndCall?.[2]).toBe(5_000 + PLAYBACK_END_GRACE_MS);
+
+    // Simulate the final progress snapshot being delivered but the ended event
+    // itself being lost; the scheduled fallback must still clear Discord.
+    await controller.onPlayerStateUpdate(baseSnapshot({ currentTime: 299, duration: 300 }));
+    const latestPlaybackEndCall = (timerManager.set as ReturnType<typeof vi.fn>).mock.calls
+      .filter(([key]) => key === TimerKey.PlaybackEnd)
+      .at(-1);
+    (discord.clearActivity as ReturnType<typeof vi.fn>).mockClear();
+    latestPlaybackEndCall?.[1]();
+    expect(discord.clearActivity).toHaveBeenCalledOnce();
+  });
+
+  it('recognizes explicit ended state and the final duration boundary, but not live DVR', () => {
+    expect(isPlaybackComplete(baseSnapshot({ ended: true }))).toBe(true);
+    expect(isPlaybackComplete(baseSnapshot({ currentTime: 299.8, duration: 300 }))).toBe(true);
+    expect(isPlaybackComplete(baseSnapshot({ currentTime: 299, duration: 300 }))).toBe(false);
+    expect(isPlaybackComplete(baseSnapshot({
+      currentTime: 3600,
+      duration: 3600,
+      isLive: true,
+    }))).toBe(false);
   });
 
   it('DB result keeps server title regardless of snapshot domTitle changes', async () => {
@@ -297,6 +370,40 @@ describe('PresenceController', () => {
 
     expect(fetchSpy.mock.calls.length).toBe(callsBefore);
     expect(discord.setActivity).not.toHaveBeenCalled();
+  });
+
+  it('uses and invalidates an injected shared metadata provider', async () => {
+    const { discord, timerManager } = makeServices();
+    const metadata = {
+      resolve: vi.fn(async () => ({
+        kind: 'db' as const,
+        title: 'Shared title',
+        canonicalTitle: 'Shared title',
+        artists: 'Shared artist',
+        artistCredits: [],
+        channel: { externalId: null, name: 'Channel', url: null },
+        originUrl: null,
+        thumbnailUrl: 'thumb',
+        videoUrl: 'video',
+      })),
+      invalidate: vi.fn(),
+      invalidateAll: vi.fn(),
+    };
+    const controller = new PresenceController(
+      discord,
+      timerManager,
+      () => 'http://api',
+      () => config,
+      metadata,
+    );
+
+    await controller.onPlayerStateUpdate(baseSnapshot());
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(metadata.resolve).toHaveBeenCalledOnce();
+    controller.invalidate('vid1');
+    expect(metadata.invalidate).toHaveBeenCalledWith('vid1');
+    controller.invalidateAll();
+    expect(metadata.invalidateAll).toHaveBeenCalledOnce();
   });
 
   it('metaChanged does not fire on videoChanged (covered by videoChanged trigger)', async () => {

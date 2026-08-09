@@ -1,36 +1,29 @@
 import { batch, createSignal, createResource, createEffect, onCleanup, Show } from 'solid-js';
 import type { RendererContext } from '../../../types/plugins.js';
-import type { WorkSelection, RecordingSelection, RegisterVideoPayload, ArtistCreditInput, NewArtistInput } from '../../../admin/types.js';
+import type { WorkSelection, RecordingSelection } from '../../../admin/types.js';
 import { Drawer } from '../../../admin/components/Drawer.js';
 import { WorkSection } from './WorkSection.js';
 import { RecordingSection } from './RecordingSection.js';
 import { VideoLinkSection } from './VideoLinkSection.js';
 import type { ArtistCreditInitial } from './ArtistCreditsSection.js';
-import { computeArtistDiff, type ArtistCreditSnapshot } from '../diff.js';
-import type { UpdateVideoPayload, ReassignVideoPayload } from '../update.js';
+import type { ArtistCreditSnapshot } from '../diff.js';
 import type { AdminVideoArtist, AdminVideoData } from '../types.js';
 import type { ArtistCreditRow } from './ArtistCreditsSection.js';
 import { collectLocalNewArtists } from './artist-credits-row.js';
 import { readBridgedChannelId } from '../channel-bridge.js';
 import { findOwnerChannelUc } from '../../../lib/youtube-dom/owner-channels.js';
+import {
+  artistSnapshots,
+  buildCreatePayload,
+  buildEditCommit,
+  getInitialLabels,
+  hasDrawerChanges,
+  isValidNewWork,
+  type DraftData,
+  type DrawerCredit,
+} from './drawer-model.js';
 
-type Credit = ArtistCreditInput | { newArtist: NewArtistInput; role: string | null; isPublic: boolean };
-
-export interface DraftData {
-  work: WorkSelection | null;
-  recording: RecordingSelection | null;
-  isMainVideo: boolean;
-  workArtistsAfter: Credit[];
-  recordingArtistsAfter: Credit[];
-  // Full editor row state — including mid-edit incomplete rows that don't
-  // pass the submit filter. Kept per-section per-mode so switching between
-  // create and edit doesn't cross-apply state. Optional for backward compat
-  // with older drafts.
-  workCreateArtistRows?: ArtistCreditRow[];
-  workEditArtistRows?: ArtistCreditRow[];
-  recordingCreateArtistRows?: ArtistCreditRow[];
-  recordingEditArtistRows?: ArtistCreditRow[];
-}
+export type { DraftData } from './drawer-model.js';
 
 export interface VideoDrawerProps {
   videoId: string;
@@ -45,25 +38,6 @@ export interface VideoDrawerProps {
   onDraftChange?: (draft: DraftData) => void;
   /** Fires when the user clicks "Start over" to discard the draft. */
   onDraftDiscard?: () => void;
-}
-
-function pickDisplayTitle(titles: Array<{ language: string; title: string; isMain: boolean }> | undefined, fallback: string): string {
-  if (!titles || titles.length === 0) return fallback;
-  const main = titles.find((t) => t.isMain) ?? titles[0];
-  return main?.title || fallback;
-}
-
-/** Bilingual labels sent through to EntityPicker so selected Work/Recording
- *  renders ko-preferred primary + dim original when they differ. */
-function pickBilingualLabels(
-  titles: Array<{ language: string; title: string; isMain: boolean }> | undefined,
-  fallback: string,
-): { primary: string; original?: string } {
-  if (!titles || titles.length === 0) return { primary: fallback };
-  const main = titles.find((t) => t.isMain) ?? titles[0];
-  const original = main?.title || fallback;
-  const ko = titles.find((t) => t.language === 'ko')?.title;
-  return { primary: ko ?? original, original: ko ? original : undefined };
 }
 
 export function VideoDrawer(props: VideoDrawerProps) {
@@ -105,11 +79,7 @@ export function VideoDrawer(props: VideoDrawerProps) {
 
   // Edit-mode artist editing snapshots + current state.
   const workArtistsBefore: ArtistCreditSnapshot[] = editSeed
-    ? (editSeed.work.creators ?? []).map((c: AdminVideoArtist) => ({
-        artistId: c.artistId,
-        role: c.role ?? null,
-        isPublic: !!c.isPublic,
-      }))
+    ? artistSnapshots(editSeed.work.creators ?? [])
     : [];
   const workArtistsInitial: ArtistCreditInitial[] = editSeed
     ? (editSeed.work.creators ?? []).map((c: AdminVideoArtist) => ({
@@ -121,11 +91,7 @@ export function VideoDrawer(props: VideoDrawerProps) {
       }))
     : [];
   const recordingArtistsBefore: ArtistCreditSnapshot[] = editSeed
-    ? (editSeed.artists ?? []).map((c: AdminVideoArtist) => ({
-        artistId: c.artistId,
-        role: c.role ?? null,
-        isPublic: !!c.isPublic,
-      }))
+    ? artistSnapshots(editSeed.artists ?? [])
     : [];
   const recordingArtistsInitial: ArtistCreditInitial[] = editSeed
     ? (editSeed.artists ?? []).map((c: AdminVideoArtist) => ({
@@ -137,11 +103,11 @@ export function VideoDrawer(props: VideoDrawerProps) {
       }))
     : [];
 
-  const [workArtistsAfter, setWorkArtistsAfter] = createSignal<Credit[]>(
+  const [workArtistsAfter, setWorkArtistsAfter] = createSignal<DrawerCredit[]>(
     draft?.workArtistsAfter
       ?? workArtistsBefore.map((c) => ({ artistId: c.artistId, role: c.role, isPublic: c.isPublic })),
   );
-  const [recordingArtistsAfter, setRecordingArtistsAfter] = createSignal<Credit[]>(
+  const [recordingArtistsAfter, setRecordingArtistsAfter] = createSignal<DrawerCredit[]>(
     draft?.recordingArtistsAfter
       ?? recordingArtistsBefore.map((c) => ({ artistId: c.artistId, role: c.role, isPublic: c.isPublic })),
   );
@@ -254,25 +220,9 @@ export function VideoDrawer(props: VideoDrawerProps) {
       };
     });
 
-  // Prefer server-computed bilingual fields (from admin endpoint). These
-  // already apply the recording→work title fallback, which the raw titles
-  // array doesn't — so picking from editSeed.titles alone loses the
-  // original label whenever a recording inherits its work's titles.
-  const initialWorkLabel = editSeed
-    ? (editSeed.work.displayTitle ?? pickDisplayTitle(editSeed.work.titles, `Work #${editSeed.work.id}`))
-    : undefined;
-  const initialWorkOriginalLabel = editSeed
-    ? (editSeed.work.originalTitle ?? pickBilingualLabels(editSeed.work.titles, '').original)
-    : undefined;
-  const initialRecordingLabel = editSeed
-    ? (editSeed.displayTitle
-        ?? pickDisplayTitle(editSeed.titles, initialWorkLabel ?? `Recording #${editSeed.id}`))
-    : undefined;
-  const initialRecordingOriginalLabel = editSeed
-    ? (editSeed.originalTitle
-        ?? pickBilingualLabels(editSeed.titles, '').original
-        ?? initialWorkOriginalLabel)
-    : undefined;
+  // The model owns title fallback semantics so renderer and tests share the
+  // same server-resolved bilingual-label behavior.
+  const initialLabels = getInitialLabels(editSeed);
 
   // Resolve the uploader's UC channel id. Owner anchor hrefs come first
   // because they survive SPA navigation reliably; fall back to the main-world
@@ -321,103 +271,56 @@ export function VideoDrawer(props: VideoDrawerProps) {
     };
   });
 
-  // A new work needs at least one title (and exactly one flagged isMain) —
-  // without this guard the server rejects the create with "Exactly one title
-  // must be isMain=true" and the user sees a raw backend error.
-  const newWorkHasMainTitle = () => {
-    const w = work();
-    if (!w || w.kind !== 'new') return true;
-    if (w.titles.length === 0) return false;
-    return w.titles.filter((t) => t.isMain).length === 1;
-  };
-
   const canSubmit = () =>
     !submitting() &&
     work() !== null &&
-    newWorkHasMainTitle() &&
+    isValidNewWork(work()) &&
     recording() !== null &&
     (recording()!.kind === 'existing' ||
       (recording()!.kind === 'new' && (recording() as any).artists.length > 0));
 
-  // Edit-mode: did the user keep the original work/recording (so artist edits apply)?
-  const workUntouched = () =>
-    editSeed && work()?.kind === 'existing' && (work() as { id: number }).id === editSeed.work.id;
-  const recordingUntouched = () =>
-    editSeed && recording()?.kind === 'existing' && (recording() as { id: number }).id === editSeed.id;
-
-  // Has the user changed anything from the fresh initial state? Drives the
-  // "Reset" button's visibility.
-  const hasChanges = () => {
-    if (props.mode === 'create') {
-      return (
-        work() !== null ||
-        recording() !== null ||
-        workArtistsAfter().length > 0 ||
-        recordingArtistsAfter().length > 0
-      );
-    }
-    if (!editSeed) return false;
-    const w = work();
-    const r = recording();
-    if (!w || w.kind !== 'existing' || w.id !== editSeed.work.id) return true;
-    if (!r || r.kind !== 'existing' || r.id !== editSeed.id) return true;
-    if (isMainVideo() !== !!editSeed.isMainVideo) return true;
-    if (computeArtistDiff(workArtistsBefore, workArtistsAfter()).length > 0) return true;
-    if (computeArtistDiff(recordingArtistsBefore, recordingArtistsAfter()).length > 0) return true;
-    return false;
-  };
+  const hasChanges = () => hasDrawerChanges({
+    mode: props.mode,
+    editSeed,
+    work: work(),
+    recording: recording(),
+    isMainVideo: isMainVideo(),
+    workArtistsAfter: workArtistsAfter(),
+    recordingArtistsAfter: recordingArtistsAfter(),
+  });
 
   async function submitCreate() {
-    const payload: RegisterVideoPayload = {
+    const payload = buildCreatePayload({
       videoId: props.videoId,
       work: work()!,
       recording: recording()!,
-      isMainVideo: recording()!.kind === 'new' ? true : isMainVideo(),
-    };
+      isMainVideo: isMainVideo(),
+    });
     return (await props.ctx.ipc.invoke('register', payload)) as any;
   }
 
   async function submitEdit() {
-    // submitEdit only runs in edit mode, so editSeed is guaranteed to exist —
-    // but TS can't narrow a closure-captured const, so we re-check here.
     if (!editSeed) return { ok: false, error: { code: 'MISSING', message: 'editSeed missing' } };
-    const externalVideoId = props.initialData?.video?.id;
-
-    // Path A: user reassigned to a different work and/or recording. Unlink
-    // the video from the original recording and re-link via the register flow.
-    if (!recordingUntouched() || !workUntouched()) {
-      if (externalVideoId == null) {
-        return { ok: false, error: { code: 'MISSING', message: 'externalVideoId unknown' } };
-      }
-      const payload: ReassignVideoPayload = {
-        videoId: props.videoId,
-        oldRecordingId: editSeed.id,
-        oldExternalVideoId: externalVideoId,
-        register: {
-          videoId: props.videoId,
-          work: work()!,
-          recording: recording()!,
-          isMainVideo: recording()!.kind === 'new' ? true : isMainVideo(),
-        },
-      };
-      return (await props.ctx.ipc.invoke('reassign', payload)) as any;
+    const commit = buildEditCommit({
+      videoId: props.videoId,
+      externalVideoId: props.initialData?.video?.id,
+      editSeed,
+      work: work()!,
+      recording: recording()!,
+      isMainVideo: isMainVideo(),
+      workArtistsAfter: workArtistsAfter(),
+      recordingArtistsAfter: recordingArtistsAfter(),
+    });
+    switch (commit.kind) {
+      case 'reassign':
+        return (await props.ctx.ipc.invoke('reassign', commit.payload)) as any;
+      case 'update':
+        return (await props.ctx.ipc.invoke('update', commit.payload)) as any;
+      case 'none':
+        return { ok: true, data: null };
+      case 'error':
+        return { ok: false, error: { code: 'MISSING', message: commit.message } };
     }
-
-    // Path B: in-place edit. Artist diffs + optional promote-to-main.
-    const update: UpdateVideoPayload = { videoId: props.videoId };
-    const workOps = computeArtistDiff(workArtistsBefore, workArtistsAfter());
-    if (workOps.length > 0) update.workArtistDiff = { workId: editSeed.work.id, ops: workOps };
-    const recOps = computeArtistDiff(recordingArtistsBefore, recordingArtistsAfter());
-    if (recOps.length > 0) update.recordingArtistDiff = { recordingId: editSeed.id, ops: recOps };
-    if (!editSeed.isMainVideo && isMainVideo() && externalVideoId != null) {
-      update.promoteMain = { recordingId: editSeed.id, externalVideoId };
-    }
-
-    // Nothing to update — treat as success.
-    if (!update.workArtistDiff && !update.recordingArtistDiff && !update.promoteMain) {
-      return { ok: true, data: null };
-    }
-    return (await props.ctx.ipc.invoke('update', update)) as any;
   }
 
   async function submit() {
@@ -531,8 +434,8 @@ export function VideoDrawer(props: VideoDrawerProps) {
           value={work()}
           onChange={setWork}
           channelHint={channelHint() ?? undefined}
-          initialLabel={initialWorkLabel}
-          initialOriginalLabel={initialWorkOriginalLabel}
+          initialLabel={initialLabels.work}
+          initialOriginalLabel={initialLabels.workOriginal}
           originalWorkId={editSeed ? editSeed.work.id : undefined}
           originalArtists={workArtistsForDisplay()}
           onExistingArtistsChange={props.mode === 'edit' ? setWorkArtistsAfter : undefined}
@@ -549,8 +452,8 @@ export function VideoDrawer(props: VideoDrawerProps) {
             value={recording()}
             onChange={setRecording}
             channelHint={channelHint() ?? undefined}
-            initialLabel={initialRecordingLabel}
-            initialOriginalLabel={initialRecordingOriginalLabel}
+            initialLabel={initialLabels.recording}
+            initialOriginalLabel={initialLabels.recordingOriginal}
             originalRecordingId={editSeed ? editSeed.id : undefined}
             originalArtists={recordingArtistsForDisplay()}
             onExistingArtistsChange={props.mode === 'edit' ? setRecordingArtistsAfter : undefined}

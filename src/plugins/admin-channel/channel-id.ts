@@ -39,10 +39,10 @@ function currentPathKey(): string | null {
 /** The page's channel key at initial load. Refreshes on `load` in case
  *  preload observed a blank/transitional URL first. */
 let pageLoadKey: string | null = currentPathKey();
-if (typeof window !== 'undefined') {
-  window.addEventListener('load', () => {
-    if (pageLoadKey === null) pageLoadKey = currentPathKey();
-  });
+
+/** Called by the renderer's owned load listener; avoids module-scope events. */
+export function capturePageLoadKey(): void {
+  if (pageLoadKey === null) pageLoadKey = currentPathKey();
 }
 
 export function isChannelPage(): boolean {

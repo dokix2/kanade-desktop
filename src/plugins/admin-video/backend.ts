@@ -6,6 +6,7 @@ import { isAdminKeyValid } from '../../admin/auth-check.js';
 import { BrowserWindow } from 'electron';
 import { performRegister } from './register.js';
 import { performUpdate, performReassign, type UpdateVideoPayload, type ReassignVideoPayload } from './update.js';
+import { APP_EVENTS } from '../../shared/app-events.js';
 
 function client(): AdminApiClient {
   const k = store.get('kanade');
@@ -76,7 +77,7 @@ export function setupBackend(ctx: BackendContext): void {
     const result = await performRegister(client(), payload);
     if (result.ok) {
       for (const w of BrowserWindow.getAllWindows()) {
-        w.webContents.send('admin-video:data-changed', { videoId: payload.videoId });
+        w.webContents.send(APP_EVENTS.adminVideoDataChanged, { videoId: payload.videoId });
       }
     }
     return result;
@@ -87,7 +88,7 @@ export function setupBackend(ctx: BackendContext): void {
     const result = await performUpdate(client(), payload);
     if (result.ok) {
       for (const w of BrowserWindow.getAllWindows()) {
-        w.webContents.send('admin-video:data-changed', { videoId: payload.videoId });
+        w.webContents.send(APP_EVENTS.adminVideoDataChanged, { videoId: payload.videoId });
       }
     }
     return result;
@@ -98,7 +99,7 @@ export function setupBackend(ctx: BackendContext): void {
     const result = await performReassign(client(), payload);
     if (result.ok) {
       for (const w of BrowserWindow.getAllWindows()) {
-        w.webContents.send('admin-video:data-changed', { videoId: payload.videoId });
+        w.webContents.send(APP_EVENTS.adminVideoDataChanged, { videoId: payload.videoId });
       }
     }
     return result;
@@ -113,7 +114,7 @@ export function setupBackend(ctx: BackendContext): void {
     );
     if (r.ok) {
       for (const w of BrowserWindow.getAllWindows()) {
-        w.webContents.send('admin-video:data-changed', { videoId });
+        w.webContents.send(APP_EVENTS.adminVideoDataChanged, { videoId });
       }
     }
     return r;
@@ -128,7 +129,7 @@ export function setupBackend(ctx: BackendContext): void {
     const r = await client().request('DELETE', `/admin/recordings/${recordingId}/videos/${externalVideoId}`);
     if (r.ok) {
       for (const w of BrowserWindow.getAllWindows()) {
-        w.webContents.send('admin-video:data-changed', { videoId });
+        w.webContents.send(APP_EVENTS.adminVideoDataChanged, { videoId });
       }
     }
     return r;

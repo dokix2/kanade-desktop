@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { resolveSongInfo } from '../song-info-resolver.js';
+import { resolvePlaybackMetadata as resolveSongInfo } from '../../../lib/playback/playback-metadata-resolver.js';
 import type { PlayerStateUpdate } from '../types.js';
 
 const snapshotBase = (overrides: Partial<PlayerStateUpdate> = {}): PlayerStateUpdate => ({
@@ -68,7 +68,10 @@ describe('resolveSongInfo', () => {
       },
     });
 
-    const result = await resolveSongInfo(snapshotBase(), apiBase);
+    const result = await resolveSongInfo(snapshotBase({
+      channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa',
+      channelUrl: 'https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa',
+    }), apiBase);
 
     expect(result.kind).toBe('db');
     expect(result.title).toBe('한국어제목 (JA)');
@@ -76,6 +79,18 @@ describe('resolveSongInfo', () => {
     expect(result.originUrl).toBeNull();
     expect(result.thumbnailUrl).toBe('https://i.ytimg.com/vi/abc123/hqdefault.jpg');
     expect(result.videoUrl).toBe('https://www.youtube.com/watch?v=abc123');
+    expect(result.canonicalTitle).toBe('JA');
+    expect(result.artistCredits).toEqual([{
+      publicId: PID.artist1,
+      name: '傘村トータ',
+      originalName: '傘村トータ',
+      role: 'vocal',
+    }]);
+    expect(result.channel).toEqual({
+      externalId: 'UCaaaaaaaaaaaaaaaaaaaaaa',
+      name: 'DOM Channel',
+      url: 'https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa',
+    });
   });
 
   it('fetches origin main video URL for cover recording', async () => {

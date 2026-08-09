@@ -8,12 +8,13 @@
 // videos); if the URL's ?v= doesn't match the bridged videoId, treat the
 // channelId as stale.
 
-export function installVideoChannelBridge(): void {
+export function installVideoChannelBridge(): () => void {
   if (!document.documentElement) {
-    document.addEventListener('DOMContentLoaded', installVideoChannelBridge, { once: true });
-    return;
+    const onReady = () => { installVideoChannelBridge(); };
+    document.addEventListener('DOMContentLoaded', onReady, { once: true });
+    return () => document.removeEventListener('DOMContentLoaded', onReady);
   }
-  if (document.documentElement.dataset.kanadeVideoChannelBridgeInstalled === '1') return;
+  if (document.documentElement.dataset.kanadeVideoChannelBridgeInstalled === '1') return () => {};
   document.documentElement.dataset.kanadeVideoChannelBridgeInstalled = '1';
 
   const script = document.createElement('script');
@@ -48,6 +49,9 @@ export function installVideoChannelBridge(): void {
   `;
   (document.head || document.documentElement).appendChild(script);
   script.remove();
+  // The injected bridge is document-scoped and deliberately survives plugin
+  // reloads. The dataset guard guarantees there is only one main-world owner.
+  return () => {};
 }
 
 /**

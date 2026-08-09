@@ -23,3 +23,20 @@ export function getCurrentVideoId(loc: Location = window.location): string | nul
   const m = loc.href.match(YT_REGEX.videoIdInWatchQuery);
   return m ? m[1] : null;
 }
+
+/**
+ * Returns the video represented by the current YouTube page.
+ *
+ * Unlike getCurrentVideoId(), this intentionally supports both regular watch
+ * pages and Shorts. It reads the structured Location fields instead of
+ * searching the entire href, so encoded search text cannot be mistaken for a
+ * video URL during SPA navigation.
+ */
+export function getPageVideoId(loc: Location = window.location): string | null {
+  if (loc.pathname === '/watch') {
+    return new URLSearchParams(loc.search).get('v');
+  }
+
+  const shortsMatch = loc.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]+)/);
+  return shortsMatch ? shortsMatch[1] : null;
+}
