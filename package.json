@@ -4,10 +4,10 @@
   "description": "YouTube desktop client with song relations, synchronized sessions, and native media controls",
   "author": "Dong Kim <me@dong.kim>",
   "license": "MIT",
-  "homepage": "https://github.com/khdkkhdd/kanade-desktop",
+  "homepage": "https://github.com/dokix2/kanade-desktop",
   "repository": {
     "type": "git",
-    "url": "https://github.com/khdkkhdd/kanade-desktop.git"
+    "url": "https://github.com/dokix2/kanade-desktop.git"
   },
   "bugs": "me@dong.kim",
   "main": "dist/main/index.js",

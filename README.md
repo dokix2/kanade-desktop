@@ -2,9 +2,9 @@
 
 # 🎵 Kanade Desktop
 
-[![GitHub release](https://img.shields.io/github/v/release/khdkkhdd/kanade-desktop?include_prereleases&style=for-the-badge)](https://github.com/khdkkhdd/kanade-desktop/releases/)
-[![GitHub license](https://img.shields.io/github/license/khdkkhdd/kanade-desktop?style=for-the-badge)](./LICENSE)
-[![Build status](https://img.shields.io/github/actions/workflow/status/khdkkhdd/kanade-desktop/release.yml?style=for-the-badge)](https://github.com/khdkkhdd/kanade-desktop/actions)
+[![GitHub release](https://img.shields.io/github/v/release/dokix2/kanade-desktop?include_prereleases&style=for-the-badge)](https://github.com/dokix2/kanade-desktop/releases/)
+[![GitHub license](https://img.shields.io/github/license/dokix2/kanade-desktop?style=for-the-badge)](./LICENSE)
+[![Build status](https://img.shields.io/github/actions/workflow/status/dokix2/kanade-desktop/release.yml?style=for-the-badge)](https://github.com/dokix2/kanade-desktop/actions)
 
 A macOS YouTube client for exploring song relations, listening together, and
 controlling one canonical player from Discord, system media controls, native
@@ -123,7 +123,7 @@ latest ready browse player.
 > **macOS only for now.** Windows and Linux builds may come later.
 
 Grab the latest DMG from the
-[Releases page](https://github.com/khdkkhdd/kanade-desktop/releases):
+[Releases page](https://github.com/dokix2/kanade-desktop/releases):
 
 - `YouTube-<version>-arm64.dmg` — Apple Silicon (M1 and later)
 - `YouTube-<version>.dmg` — Intel Macs
@@ -167,7 +167,7 @@ Requirements: Node.js 20 or later (22 recommended), pnpm 10 (enable via
 `corepack enable`).
 
 ```bash
-git clone https://github.com/khdkkhdd/kanade-desktop
+git clone https://github.com/dokix2/kanade-desktop
 cd kanade-desktop
 pnpm install
 pnpm dev            # run with HMR
